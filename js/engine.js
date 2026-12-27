@@ -76,11 +76,11 @@
     SK('b_armor', 'Bulwark', 'Ablative Armor', 'Every hit does 0.4 less damage (at least 35% still gets through)', 10, 2.5, { unit: 'bulwark', req: ['b_hull', 3] }),
     SK('b_charge', 'Bulwark', 'Charge', '+5% speed', 8, 3, { unit: 'bulwark', req: ['b_pow', 3] }),
     // Medic
-    SK('m_hull', 'Medic', 'Medic Hull', '+12% health', 20, 3, { unit: 'medic' }),
-    SK('m_pow', 'Medic', 'Nano Repair', '+12% healing speed', 15, 3, { unit: 'medic', req: ['m_hull', 1] }),
-    SK('m_field', 'Medic', 'Heal Field', '+12 healing range', 3, 2, { unit: 'medic', req: ['m_hull', 2] }),
-    SK('m_guard', 'Medic', 'Aura Link', 'Units near a Medic take 3% less damage', 10, 3, { unit: 'medic', req: ['m_hull', 3] }),
-    SK('m_escort', 'Medic', 'Escort', '+5% speed, to keep up with the group', 8, 2, { unit: 'medic', req: ['m_pow', 3] }),
+    SK('m_hull', 'Medic', 'Medic Hull', '+12% health', 20, 2, { unit: 'medic' }),
+    SK('m_pow', 'Medic', 'Nano Repair', '+12% healing speed', 15, 6, { unit: 'medic', req: ['m_hull', 1] }),
+    SK('m_field', 'Medic', 'Heal Field', '+12 healing range', 3, 2.5, { unit: 'medic', req: ['m_hull', 2] }),
+    SK('m_triage', 'Medic', 'Triage', 'Sends 10% more of the healing to the most hurt unit, per level', 10, 1.5, { unit: 'medic', req: ['m_hull', 3] }),
+    SK('m_barrier', 'Medic', 'Barrier', 'Units that reach a Medic get a shield worth 6% of their health, per level', 10, 2.5, { unit: 'medic', req: ['m_pow', 2] }),
     // Tactics
     SK('drive', 'Tactics', 'Overdrive', '+4% speed for every unit', 6, 3, { req: ['chest', 2] }),
     SK('phase', 'Tactics', 'Phase Shift', 'Active (Space): all units invulnerable. +0.5s per level', 5, 6, { req: ['chest', 2] }),
@@ -117,7 +117,7 @@
     UNIT_ORDER.forEach((k) => {
       const p = prefix[k];
       const u = UNITS[k];
-      const speedSkill = { sprinter: 's_speed', phantom: 'p_swift', bulwark: 'b_charge', medic: 'm_escort' }[k];
+      const speedSkill = { sprinter: 's_speed', phantom: 'p_swift', bulwark: 'b_charge' }[k];
       unit[k] = {
         unlocked: unitAvailable(k, reached),
         hp: u.hp * Math.pow(STAT_STEP, L(p + '_hull')),
@@ -126,7 +126,8 @@
         resF: (u.resF || BASE_RESIST) * (1 - 0.1 * L(p + '_plate')),
         heal: k === 'medic' ? u.heal * Math.pow(STAT_STEP, L('m_pow')) : 0,
         healRange: k === 'medic' ? u.healRange + 12 * L('m_field') : 0,
-        guard: k === 'medic' ? 0.03 * L('m_guard') : 0,
+        focus: k === 'medic' ? Math.min(1, 0.1 * L('m_triage')) : 0,
+        shieldPct: k === 'medic' ? 0.06 * L('m_barrier') : 0,
         dmgMul: k === 'phantom' ? 1 - 0.03 * L('p_evade') : 1,
         armor: k === 'bulwark' ? 0.4 * L('b_armor') : 0,
         twin: k === 'sprinter' ? 0.03 * L('s_twin') : 0,
@@ -425,7 +426,7 @@
     const make = () => ({
       id: s.nextId++, key, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
       speed: us.speed, power: us.power, res: def.res, weak: def.weak, resF: us.resF,
-      heal: us.heal, healRange: us.healRange, guardPct: us.guard, dmgMul: us.dmgMul, armor: us.armor, guard: 0,
+      heal: us.heal, healRange: us.healRange, focus: us.focus, shieldPct: us.shieldPct, shield: 0, shielded: false, dmgMul: us.dmgMul, armor: us.armor,
       cost: def.cost, r: def.r, color: def.color, hitT: 0,
     });
     s.units.push(make());
@@ -446,7 +447,8 @@
     if (s.phaseT > 0) return;
     let d = amount * dmgFactor(u, dt);
     if (u.armor) d = Math.max(d * 0.35, d - u.armor);
-    d *= u.dmgMul * (1 - u.guard);
+    d *= u.dmgMul;
+    if (u.shield > 0) { const a = Math.min(u.shield, d); u.shield -= a; d -= a; } // Barrier absorbs first
     u.hp -= d;
     u.hitT = 0.12;
   }
@@ -459,19 +461,28 @@
 
     const path = s.lv.path;
     // units
-    for (const u of s.units) u.guard = 0;
     for (const u of s.units) {
       u.s += u.speed * dt;
       if (u.hitT > 0) u.hitT -= dt;
       const p = posAt(path, u.s);
       u.x = p.x; u.y = p.y;
-      if (u.guardPct > 0) {
-        for (const o of s.units) if (Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange) o.guard = Math.max(o.guard, u.guardPct);
+      if (u.shieldPct > 0) {
+        // Barrier: every unit gets one shield the first time it is near a Medic
+        for (const o of s.units) {
+          if (!o.shielded && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange) { o.shielded = true; o.shield = u.shieldPct * o.max; }
+        }
       }
       if (u.heal > 0) {
-        // healing is shared between the injured units in range, so big groups get less each
+        // Healing is shared between the injured units in range, so big groups get less each.
+        // Triage sends part of it to the unit in the worst shape (usually the one the towers are shooting).
         const hurt = s.units.filter((o) => o !== u && o.hp < o.max && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange);
-        for (const o of hurt) o.hp = Math.min(o.max, o.hp + u.heal * dt / hurt.length);
+        if (hurt.length) {
+          const total = u.heal * dt;
+          const worst = hurt.reduce((a, o) => (o.hp / o.max < a.hp / a.max ? o : a));
+          const focused = total * u.focus;
+          worst.hp = Math.min(worst.max, worst.hp + focused);
+          for (const o of hurt) o.hp = Math.min(o.max, o.hp + (total - focused) / hurt.length);
+        }
       }
     }
     // arrivals

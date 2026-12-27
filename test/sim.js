@@ -99,7 +99,7 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
 
 // --- new unit and economy skills do what they say
 {
-  const sk = { s_twin: 10, b_armor: 5, m_guard: 5, p_evade: 10, salvage: 10, magnet: 4, s_speed: 4 };
+  const sk = { s_twin: 10, b_armor: 5, p_evade: 10, salvage: 10, magnet: 4, s_speed: 4 };
   const st = E.deriveStats(sk, 99);
   assert.strictEqual(st.shardMul, 1.2);
   assert(Math.abs(st.unit.sprinter.speed - E.UNITS.sprinter.speed * 1.2) < 1e-9);
@@ -123,18 +123,31 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
   ok('Twin Spawn, Sprint, Shard Magnet, Ablative Armor and Evasion work');
 }
 {
-  // salvage refunds a lost unit's cost, Aura Link guards nearby units
-  const s = E.newBattle(1, { salvage: 10, m_guard: 10 }, 99, { coins: 20, rng: () => 0 });
+  // salvage refunds a lost unit's cost
+  const s = E.newBattle(1, { salvage: 10 }, 99, { coins: 20, rng: () => 0 });
   E.spawn(s, 'phantom');
   const c = s.coins;
   s.units[0].hp = 0; s.units[0].arrived = false;
   E.step(s, 0.01);
   assert.strictEqual(s.coins, c + E.UNITS.phantom.cost, 'salvage refunds the unit cost');
-  const g = E.newBattle(1, { m_guard: 10 }, 99, { coins: 20, rng: () => 0.99 });
+  // Barrier: a unit that comes near a Medic gets a shield worth 6% of its health per level
+  const g = E.newBattle(1, { m_barrier: 10 }, 99, { coins: 20, rng: () => 0.99 });
   E.spawn(g, 'medic'); E.spawn(g, 'sprinter');
   E.step(g, 0.01);
-  assert(Math.abs(g.units[1].guard - 0.3) < 1e-9, 'aura link guards allies near a medic');
-  ok('Salvage refunds a lost unit and Aura Link guards nearby units');
+  assert(Math.abs(g.units[1].shield - 0.6 * g.units[1].max) < 1e-9, 'barrier shields a unit near a medic');
+  const before = g.units[1].hp;
+  g.units[1].shield = 20; // the shield soaks up damage before health does
+  g.towers.forEach((t) => { t.x = g.units[1].x + 1; t.y = g.units[1].y; t.cd = 0; t.dt = 'omni'; t.dmg = 3; t.aoe = false; t.range = 50; });
+  E.step(g, 0.01);
+  assert.strictEqual(g.units[1].hp, before, 'shield absorbed the hit');
+  // Triage: with full focus all healing goes to the most hurt unit
+  const tr = E.newBattle(1, { m_triage: 10 }, 99, { coins: 20, rng: () => 0.99 });
+  E.spawn(tr, 'medic'); E.spawn(tr, 'sprinter'); E.spawn(tr, 'sprinter');
+  tr.units[1].hp = 10; tr.units[2].hp = 30;
+  const h1 = tr.units[1].hp, h2 = tr.units[2].hp;
+  E.step(tr, 0.05);
+  assert(tr.units[1].hp - h1 > 0 && tr.units[2].hp === h2, 'triage heals only the worst hurt unit at level 10');
+  ok('Salvage refunds a lost unit, Barrier shields and Triage focuses healing');
 }
 
 // --- solver agrees with the stored table, and each unit helps where it unlocks

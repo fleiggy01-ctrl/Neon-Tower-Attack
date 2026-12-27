@@ -14,7 +14,7 @@ const REF = {
   sprinter: { levels: [26, 27, 31], mix: { sprinter: 1 } },
   phantom: { levels: [29, 33, 22], mix: { phantom: 1 } },
   bulwark: { levels: [24, 28, 37], mix: { bulwark: 1 } },
-  medic: { levels: [20], mix: { sprinter: 0.75, medic: 0.25 } },
+  medic: { levels: [20, 22, 30, 40], mix: { phantom: 0.9, medic: 0.1 } },
 };
 const UNIT_OF = {};
 E.SKILLS.forEach((k) => { if (k.unit) UNIT_OF[k.id] = k.unit; });
@@ -39,8 +39,9 @@ function measure(id) {
     const up = Object.assign({}, base);
     // prerequisites are assumed met for the measurement
     up[id] = Math.min(k.max, from + 3);
-    const n0 = needed(L, base, ref.mix), n1 = needed(L, up, ref.mix);
     const lv = up[id] - from;
+    if (lv === 0) continue; // already maxed in the expected build
+    const n0 = needed(L, base, ref.mix), n1 = needed(L, up, ref.mix);
     gains.push(((n0 / n1) - 1) * 100 / lv);
     let c = 0; for (let l = from; l < up[id]; l++) c += k.cost(l);
     costs.push(c / lv);

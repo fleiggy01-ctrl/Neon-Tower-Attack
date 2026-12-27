@@ -30,7 +30,15 @@
   function loadSave() {
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (raw && typeof raw === 'object') return sanitize(raw);
+      if (raw && typeof raw === 'object') {
+        const out = sanitize(raw);
+        // Aura Link (m_guard) was replaced; refund what it cost (round(1.5 * (1 + 0.06 * level)), at least 1)
+        const g = Math.min(10, Math.max(0, Math.floor(Number(raw.skills && raw.skills.m_guard)) || 0));
+        for (let l = 0; l < g; l++) out.shards += Math.max(1, Math.round(1.5 * (1 + 0.06 * l)));
+        // Escort (m_escort) was removed too: 1 shard per level
+        out.shards += Math.min(8, Math.max(0, Math.floor(Number(raw.skills && raw.skills.m_escort)) || 0));
+        return out;
+      }
       // Old save: keep progress, refund every shard spent on older versions of the skill tree.
       for (const key of OLD_SAVE_KEYS) {
         const old = JSON.parse(localStorage.getItem(key));
@@ -281,11 +289,12 @@
   function iconFor(id) {
     if (id === 'm_pow') return 'heal';
     if (id === 'chest') return 'coin';
-    if (/_(speed|swift|charge|escort)$/.test(id)) return 'drive';
+    if (/_(speed|swift|charge)$/.test(id)) return 'drive';
     if (id === 's_twin') return 'surge';
     if (id === 'p_evade') return 'phase';
     if (id === 'b_armor') return 'plate';
-    if (id === 'm_guard') return 'field';
+    if (id === 'm_barrier') return 'plate';
+    if (id === 'm_triage') return 'heal';
     if (id.endsWith('_hull')) return 'hull';
     if (id.endsWith('_pow')) return 'power';
     if (id.endsWith('_plate')) return 'plate';
@@ -654,6 +663,7 @@
     if (u.key === 'sprinter') ctx.rotate(-ang);
     if (u.key === 'medic') { ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.stroke(); }
     if (s.phaseT > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 5, 0, TAU); ctx.strokeStyle = '#39ff88'; ctx.stroke(); }
+    if (u.shield > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 3, 0, TAU); ctx.strokeStyle = 'rgba(120,200,255,0.9)'; ctx.lineWidth = 1.5; ctx.stroke(); }
     noGlow();
     if (u.hp < u.max) {
       ctx.fillStyle = '#220'; ctx.fillRect(-10, -u.r - 8, 20, 3);
