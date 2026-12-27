@@ -3,29 +3,49 @@
   'use strict';
   const E = window.Engine, M = window.Music;
   const $ = (id) => document.getElementById(id);
-  const SAVE_KEY = 'neonTowerAttack.v1';
+  const SAVE_KEY = 'neonTowerAttack.v2';
+  const OLD_SAVE_KEY = 'neonTowerAttack.v1';
+  // Shards spent per level of each v1 skill (v1 skills used cost c0 + 2*level). Used to refund old saves.
+  const V1_COST = { coin: [1, 20], seed: [1, 5], surge: [2, 5], s_hull: [1, 20], s_pow: [1, 20], s_plate: [2, 4], b_hull: [1, 20], b_pow: [1, 20], b_plate: [2, 4], p_hull: [1, 20], p_pow: [1, 20], p_plate: [2, 4], m_hull: [1, 20], m_pow: [1, 10], m_field: [2, 3], drive: [2, 6], phase: [3, 5], phase_cd: [2, 4] };
+  const V1_FLAT = { b_unlock: 4, p_unlock: 6, m_unlock: 8 };
   const SET_KEY = 'neonTowerAttack.settings';
   const DT_LABEL = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse' };
   const TOWER_ORDER = ['cannon', 'laser', 'pulse', 'guardian'];
   const TAU = Math.PI * 2;
 
   // ---------- Save data ----------
+  function sanitize(raw) {
+    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
+    out.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
+    out.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
+    E.SKILLS.forEach((s) => {
+      const v = Math.floor(Number(raw.skills && raw.skills[s.id])) || 0;
+      if (v > 0) out.skills[s.id] = Math.min(v, s.max);
+    });
+    if (raw.cleared && typeof raw.cleared === 'object') {
+      Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) out.cleared[k] = true; });
+    }
+    return out;
+  }
   function loadSave() {
-    const fresh = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (!raw || typeof raw !== 'object') return fresh;
-      fresh.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
-      fresh.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
-      E.SKILLS.forEach((s) => {
-        const v = Math.floor(Number(raw.skills && raw.skills[s.id])) || 0;
-        if (v > 0) fresh.skills[s.id] = Math.min(v, s.max);
-      });
-      if (raw.cleared && typeof raw.cleared === 'object') {
-        Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) fresh.cleared[k] = true; });
+      if (raw && typeof raw === 'object') return sanitize(raw);
+      // Old save: keep progress, refund every shard spent on the old skill tree.
+      const old = JSON.parse(localStorage.getItem(OLD_SAVE_KEY));
+      if (old && typeof old === 'object') {
+        const out = sanitize({ unlocked: old.unlocked, shards: old.shards, cleared: old.cleared, skills: {} });
+        const sk = old.skills || {};
+        Object.keys(V1_COST).forEach((id) => {
+          const [c0, max] = V1_COST[id];
+          const lv = Math.min(max, Math.max(0, Math.floor(Number(sk[id])) || 0));
+          for (let l = 0; l < lv; l++) out.shards += c0 + 2 * l;
+        });
+        Object.keys(V1_FLAT).forEach((id) => { if (Number(sk[id]) > 0) out.shards += V1_FLAT[id]; });
+        return out;
       }
     } catch (e) { /* use defaults */ }
-    return fresh;
+    return { unlocked: 1, shards: 0, skills: {}, cleared: {} };
   }
   let save = loadSave();
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* storage unavailable */ } }
@@ -143,7 +163,7 @@
 
   // ---------- Menu ----------
   let tab = 'road';
-  let treeBranch = 'Economy', treeSel = 'coin';
+  let treeBranch = 'Economy', treeSel = 'chest';
   function setTab(t) {
     tab = t;
     $('nav-road').classList.toggle('active', t === 'road');
@@ -154,7 +174,7 @@
   }
   function renderMenu(resetScroll) {
     $('shards').textContent = save.shards;
-    $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
+    $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id, save.unlocked)));
     renderRoad();
     renderTree();
     if (resetScroll) scrollRoadToCurrent();
@@ -215,7 +235,9 @@
         shape = `<circle class="ring" r="21"/>`;
       }
       const numY = kind === 'boss' ? 14 : 6;
-      const label = kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '';
+      const newU = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === i);
+      const newTxt = newU ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:${E.UNITS[newU].color}">NEW: ${E.UNITS[newU].name.toUpperCase()}</text>` : '';
+      const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt;
       const extra = i === save.unlocked
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
       s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
@@ -267,9 +289,14 @@
     const p = E.SKILL_BY_ID[s.req[0]];
     return p.branch === branch ? depthOf(p, branch) + 1 : 0;
   }
+  // level a unit branch opens at, or 0 when it is already open
+  function branchLocked(b) {
+    const sk = E.SKILLS.find((k) => k.branch === b && k.unit);
+    return sk && !E.unitAvailable(sk.unit, save.unlocked) ? E.UNLOCK_LEVEL[sk.unit] : 0;
+  }
   function renderTree() {
     $('branch-pills').innerHTML = E.BRANCHES.map((b) =>
-      `<button class="pill-btn ${b === treeBranch ? 'active' : ''}" data-branch="${b}" style="--c:${BRANCH_COLOR[b]}">${b.toUpperCase()}</button>`).join('');
+      `<button class="pill-btn ${b === treeBranch ? 'active' : ''} ${branchLocked(b) ? 'dim' : ''}" data-branch="${b}" style="--c:${BRANCH_COLOR[b]}">${b.toUpperCase()}${branchLocked(b) ? ' L' + branchLocked(b) : ''}</button>`).join('');
     const list = E.SKILLS.filter((s) => s.branch === treeBranch);
     if (!list.some((s) => s.id === treeSel)) treeSel = list[0].id;
     const rows = {};
@@ -279,7 +306,7 @@
     $('chain').innerHTML = Object.keys(rows).sort((a, b) => a - b).map((k) =>
       `<div class="trow">${rows[k].map((s) => {
         const lvl = E.skillLevel(save.skills, s.id);
-        const cls = ['tnode', !E.skillUnlocked(save.skills, s.id) ? 'locked' : '', E.canBuySkill(save.skills, save.shards, s.id) ? 'afford' : '',
+        const cls = ['tnode', !E.skillUnlocked(save.skills, s.id, save.unlocked) ? 'locked' : '', E.canBuySkill(save.skills, save.shards, s.id, save.unlocked) ? 'afford' : '',
           lvl >= s.max ? 'maxed' : '', s.id === treeSel ? 'sel' : ''].join(' ');
         return `<button class="${cls}" data-skill="${s.id}" style="--c:${c}"><span class="orb"><svg viewBox="0 0 24 24">${ICONS[iconFor(s.id)]}</svg></span>` +
           `<span class="nm">${s.name}</span><span class="lv">${s.max === 1 ? (lvl ? 'Unlocked' : 'Locked') : lvl + '/' + s.max}</span></button>`;
@@ -290,12 +317,13 @@
     const s = E.SKILL_BY_ID[treeSel];
     const lvl = E.skillLevel(save.skills, s.id);
     const cost = E.skillCost(save.skills, s.id);
-    const open = E.skillUnlocked(save.skills, s.id);
-    const afford = E.canBuySkill(save.skills, save.shards, s.id);
+    const lockWhy = E.skillLockReason(save.skills, s.id, save.unlocked);
+    const open = lockWhy === null;
+    const afford = E.canBuySkill(save.skills, save.shards, s.id, save.unlocked);
     const c = BRANCH_COLOR[s.branch];
     const d = $('detail');
     d.style.setProperty('--c', c);
-    const reqTxt = !open ? `<p class="req">Needs ${E.SKILL_BY_ID[s.req[0]].name} level ${s.req[1]}</p>` : '';
+    const reqTxt = !open ? `<p class="req">${lockWhy}</p>` : '';
     let btn;
     if (cost === null) btn = `<button class="buy" disabled><span>MAXED</span></button>`;
     else if (!open) btn = `<button class="buy" disabled><span>LOCKED</span></button>`;
@@ -309,12 +337,12 @@
     const buy = e.target.closest('[data-buy]');
     if (buy) {
       const id = buy.dataset.buy;
-      if (!E.canBuySkill(save.skills, save.shards, id)) { M.sfx('deny'); return; }
+      if (!E.canBuySkill(save.skills, save.shards, id, save.unlocked)) { M.sfx('deny'); return; }
       save.shards -= E.skillCost(save.skills, id);
       save.skills[id] = E.skillLevel(save.skills, id) + 1;
       persist(); M.sfx('coin');
       $('shards').textContent = save.shards;
-      $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
+      $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id, save.unlocked)));
       renderTree();
       return;
     }
@@ -339,7 +367,7 @@
 
   // ---------- Battle ----------
   let battle = null, paused = false, ready = false, level = 1;
-  let floaters = [], lastT = 0, bgCanvas = null, shake = 0;
+  let lastT = 0, bgCanvas = null, shake = 0;
   let dispScale = 1, pixelRatio = 1, quality = 1, lw = E.W, lh = E.H;
   const canvas = $('game'), ctx = canvas.getContext('2d');
 
@@ -369,8 +397,8 @@
   function startLevel(L) {
     level = L;
     const kind = E.levelKind(L);
-    battle = E.newBattle(L, save.skills);
-    paused = false; ready = true; floaters = []; shake = 0;
+    battle = E.newBattle(L, save.skills, save.unlocked);
+    paused = false; ready = true; shake = 0;
     show('battle');
     $('hud-level').textContent = 'LEVEL ' + L;
     const badge = $('hud-kind');
@@ -380,7 +408,6 @@
     $('ov-pause').classList.add('hidden');
     buildUnitBar();
     $('btn-phase').classList.toggle('hidden', battle.stats.phaseDur <= 0);
-    $('coin-rate').textContent = '+' + battle.stats.coinRate.toFixed(2) + '/s';
     bgCanvas = makeBackground(kind);
     fitCanvas();
     showReady();
@@ -395,6 +422,8 @@
     const chips = TOWER_ORDER.filter((t) => counts[t]).map((t) => `<span class="chip" style="--c:${E.TOWERS[t].color}">${counts[t]} ${E.TOWERS[t].name}</span>`).join('');
     const rec = E.recommendedUnit(level, battle.stats);
     const ru = E.UNITS[rec];
+    const fresh = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === level);
+    const newUnitTxt = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
     const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS' : 'LEVEL';
     const bossTxt = lv.kind === 'boss' ? 'The castle pulses at units near it. Two Guardians hit anything.'
       : lv.kind === 'mini' ? 'The castle pulses at units near it. A Guardian hits anything.' : '';
@@ -402,8 +431,9 @@
       <div class="chips">${chips}</div>
       <p>Castle health <b>${lv.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
-      ${level === 1 ? '<p style="color:#ffd84d">How to play: coins arrive every 2 seconds. Tap a unit button at the bottom to send it. Reach the castle to damage it.</p>' : ''}
-      <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Towers shoot one unit at a time, so save coins and send a big wave.</p>
+      ${newUnitTxt}
+      ${level === 1 ? '<p style="color:#ffd84d">How to play: you have a limited number of coins and every unit costs some. Tap a unit button, or hold it, to send units. Send them together so the towers cannot stop them all.</p>' : ''}
+      <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Plan your coins: when they are gone, you cannot send more.</p>
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
     $('btn-start').onclick = beginBattle;
@@ -431,10 +461,20 @@
         `<span class="meta">${t.res}</span><span class="meta weak">${t.weak || '&nbsp;'}</span><span class="key">[${u.key}]</span></button>`;
     }).join('');
   }
+  // Tap sends one unit; holding the button keeps sending (about 10 per second).
+  let holdTimer = null, holdRepeat = null;
+  function stopHold() { clearTimeout(holdTimer); clearInterval(holdRepeat); holdTimer = holdRepeat = null; }
   $('unit-bar').addEventListener('pointerdown', (e) => {
     const b = e.target.closest('[data-unit]');
-    if (b) { e.preventDefault(); trySpawn(b.dataset.unit); }
+    if (!b) return;
+    e.preventDefault();
+    const key = b.dataset.unit;
+    stopHold();
+    trySpawn(key);
+    holdTimer = setTimeout(() => { holdRepeat = setInterval(() => trySpawn(key), 100); }, 280);
   });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => $('unit-bar').addEventListener(ev, stopHold));
+  window.addEventListener('blur', stopHold);
   function trySpawn(key) {
     if (!battle || ready || paused || battle.status !== 'run') return;
     if (!E.spawn(battle, key)) M.sfx('deny');
@@ -495,8 +535,11 @@
     M.sfx(win ? 'win' : 'lose');
     M.setMode('menu', 1);
     const next = win ? `<button id="btn-next" class="btn">Next level</button>` : '';
-    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : 'TIME UP'}</h2>
-      <p>${win ? 'Level ' + level + ' cleared!' : 'The castle held out. Upgrade your units or try a different mix.'}</p>
+    const fresh = win && E.UNIT_ORDER.find((k) => E.UNLOCK_LEVEL[k] === level + 1 && k !== 'sprinter');
+    const unlockedNow = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit ahead: <b>${E.UNITS[fresh].name}</b> unlocks on level ${level + 1}!</p>` : '';
+    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
+      <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Try a better unit mix, send units together, or upgrade your skills.' : 'The castle held out. Upgrade your units or try a different mix.')}</p>
+      ${unlockedNow}
       <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (consolation)' : ''} &middot; total ${save.shards}</p>
       <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
       <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
@@ -656,23 +699,6 @@
     }
   }
 
-  // floating "+1" coin: drawn in screen space so the text is never mirrored
-  function drawFloaters(dt) {
-    const port = isPortrait();
-    for (const f of floaters) {
-      f.t += dt;
-      const k = f.t;
-      const sx = port ? f.y : f.x, sy = port ? f.x : f.y;
-      ctx.save(); ctx.translate(sx, sy - 50 * k); ctx.globalAlpha = Math.max(0, 1 - k);
-      glow('#ffd84d', 10); ctx.strokeStyle = '#ffd84d'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, 0, 9, 0, TAU); ctx.stroke();
-      ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, TAU); ctx.stroke();
-      noGlow(); ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('+' + f.n, 14, 5);
-      ctx.restore();
-    }
-    floaters = floaters.filter((f) => f.t < 1);
-  }
-
   function render(time, dt) {
     const s = battle;
     const base = pixelRatio * dispScale;
@@ -684,7 +710,6 @@
     sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
     ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
 
-    drawFloaters(dt);
     // world space: landscape as-is, portrait transposed (x,y)->(y,x) so the road runs top to bottom
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
     const sc = spriteScale();
@@ -703,17 +728,17 @@
   }
 
   // ---------- Main loop ----------
-  let hitSfxT = 0, killSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
+  let hitSfxT = 0, killSfxT = 0, spawnSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
   function processEvents(s) {
     const now = performance.now();
     for (const ev of s.events) {
       switch (ev.type) {
-        case 'coin':
-          M.sfx('coin');
-          floaters.push({ x: 30 + Math.random() * 40, y: s.lv.path.pts[0].y - 24, t: 0, n: ev.n });
-          $('hud-coins').classList.remove('pop'); void $('hud-coins').offsetWidth; $('hud-coins').classList.add('pop');
+        case 'spawn':
+          if (now - spawnSfxT > 70) {
+            spawnSfxT = now; M.sfx('spawn');
+            $('hud-coins').classList.remove('pop'); void $('hud-coins').offsetWidth; $('hud-coins').classList.add('pop');
+          }
           break;
-        case 'spawn': M.sfx('spawn'); break;
         case 'shot': if (now - hitSfxT > 90) { hitSfxT = now; M.sfx('hit'); } break;
         case 'kill': if (now - killSfxT > 60) { killSfxT = now; M.sfx('kill'); } break;
         case 'castle': M.sfx('castle'); shake = 0.15; break;
