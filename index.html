@@ -2,82 +2,98 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05010f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Neon Tower Attack: a reverse tower defence game. Send units through the towers and destroy the castle.">
 <title>Neon Tower Attack</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="portrait">
 <div id="app">
 
   <!-- Title -->
   <section id="screen-title" class="screen active">
     <div class="title-box">
-      <h1 class="logo">NEON <span>TOWER</span> ATTACK</h1>
-      <p class="tag">Send the swarm. Break the towers' aim. Take the castle.</p>
+      <h1 class="logo">NEON<br><span>TOWER</span><br>ATTACK</h1>
+      <p class="tag">Send the swarm. Beat the towers. Take the castle.</p>
       <button id="btn-play" class="btn big">PLAY</button>
-      <p class="hint small">Sound on for the full experience.</p>
     </div>
   </section>
 
-  <!-- Menu: levels + skill tree -->
+  <!-- Menu: road + skills -->
   <section id="screen-menu" class="screen">
-    <header class="bar">
-      <h2 class="logo small-logo">NEON <span>TOWER</span> ATTACK</h2>
-      <div class="bar-right">
-        <div class="shards" title="Spend shards in the Skill Tree"><b id="shards">0</b> shards</div>
-        <button id="btn-mute" class="btn tiny" title="Mute / unmute music">Music: On</button>
-      </div>
+    <header class="topbar">
+      <div class="brand">NEON <span>TOWER</span> ATTACK</div>
+      <div class="pill shards" title="Shards: spend them in Skills"><i class="gem"></i><b id="shards">0</b></div>
+      <button id="btn-settings" class="icon-btn" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
+      </button>
     </header>
-    <nav class="tabs">
-      <button id="tab-levels" class="tab active">LEVELS</button>
-      <button id="tab-tree" class="tab">SKILL TREE</button>
+    <main class="menu-main">
+      <div id="road" class="road"></div>
+      <div id="tree" class="treewrap hidden">
+        <div id="branch-pills" class="pills"></div>
+        <div id="chain" class="chain"></div>
+        <div id="detail" class="detail"></div>
+      </div>
+    </main>
+    <nav class="bottom-nav">
+      <button id="nav-road" class="nav-btn active">
+        <svg viewBox="0 0 24 24"><path d="M9 21c0-5 6-5 6-9s-6-3-6-9"/><path d="M5 21h14" opacity=".5"/></svg><span>Road</span>
+      </button>
+      <button id="nav-tree" class="nav-btn">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 7.5v4M12 11.5H6v4M12 11.5h6v4"/></svg><span>Skills</span>
+      </button>
     </nav>
-    <div id="levels" class="panel"></div>
-    <div id="tree" class="panel hidden"></div>
-    <footer class="foot small">
-      <button id="btn-reset" class="link">Reset progress</button>
-    </footer>
   </section>
 
   <!-- Battle -->
   <section id="screen-battle" class="screen">
     <div class="hud">
+      <button id="btn-pause" class="icon-btn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
       <div class="hud-l"><span id="hud-level" class="hud-title">LEVEL 1</span><span id="hud-kind" class="badge"></span></div>
-      <div class="hud-castle" title="Castle health">
-        <span class="small">CASTLE</span>
-        <div class="hpbar"><div id="hud-hp"></div><span id="hud-hp-text"></span></div>
-      </div>
       <div id="hud-time" class="hud-time" title="Time left">90</div>
       <div id="hud-coins" class="hud-coins" title="Coins"><span class="coin"></span><b id="coins">0</b><small id="coin-rate"></small></div>
+      <div class="hpbar" title="Castle health"><div id="hud-hp"></div><span id="hud-hp-text"></span></div>
     </div>
-
-    <div id="stage">
-      <canvas id="game" width="960" height="540"></canvas>
-
-      <div id="ov-ready" class="overlay hidden"></div>
-      <div id="ov-pause" class="overlay hidden">
-        <h2>PAUSED</h2>
-        <button id="btn-resume" class="btn">Resume</button>
-        <button id="btn-quit1" class="btn ghost">Quit level</button>
+    <div class="battle-body">
+      <div id="stage">
+        <canvas id="game" width="540" height="960"></canvas>
+        <button id="btn-phase" class="btn phase hidden" title="Phase Shift (Space)"><span class="fill"></span><span class="lbl">PHASE</span></button>
+        <div id="ov-ready" class="overlay hidden"></div>
+        <div id="ov-pause" class="overlay hidden">
+          <h2>PAUSED</h2>
+          <button id="btn-resume" class="btn">Resume</button>
+          <button id="btn-pause-settings" class="btn ghost">Settings</button>
+          <button id="btn-quit1" class="btn ghost">Quit level</button>
+        </div>
+        <div id="ov-result" class="overlay hidden"></div>
       </div>
-      <div id="ov-result" class="overlay hidden"></div>
-    </div>
-
-    <div class="controls">
-      <div id="unit-bar" class="unit-bar"></div>
-      <div class="side-btns">
-        <button id="btn-phase" class="btn phase hidden" title="Phase Shift (Space)"><span class="fill"></span><span class="lbl">PHASE [Space]</span></button>
-        <button id="btn-pause" class="btn tiny">Pause</button>
-      </div>
-    </div>
-    <div class="legend small">
-      <span class="chip" style="--c:#ff9a1f">Cannon · kinetic</span>
-      <span class="chip" style="--c:#fff23d">Laser · energy</span>
-      <span class="chip" style="--c:#4d8dff">Pulse · EMP (hits groups)</span>
-      <span class="chip" style="--c:#ff3355">Guardian · hits everything</span>
+      <div class="controls"><div id="unit-bar" class="unit-bar"></div></div>
     </div>
   </section>
+
+  <!-- Settings (shared) -->
+  <div id="settings" class="modal hidden">
+    <div class="card">
+      <h3>Settings</h3>
+      <button id="set-music" class="row-btn"><span>Music and sounds</span><b id="set-music-v">On</b></button>
+      <button id="set-orient" class="row-btn"><span>View</span><b id="set-orient-v">Portrait</b></button>
+      <button id="set-fs" class="row-btn"><span>Full screen</span><b id="set-fs-v">Off</b></button>
+      <p id="fs-hint" class="small hidden">Full screen is not available in this browser. Install the game (Add to Home Screen) to play full screen.</p>
+      <button id="set-reset" class="row-btn danger"><span>Erase progress</span><b>Reset</b></button>
+      <button id="set-close" class="btn">Done</button>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
 </div>
+<noscript>This game needs JavaScript.</noscript>
 
 <script src="js/engine.js"></script>
 <script src="js/audio.js"></script>
