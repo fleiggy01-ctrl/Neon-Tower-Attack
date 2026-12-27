@@ -5,9 +5,12 @@
   const W = 960, H = 540;
   const TIME_LIMITS = { normal: 90, mini: 100, boss: 150 };
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
-  const BUDGET_MARGIN = 1.05; // hidden: starting coins = coins needed to beat the level + 5%
+  // Hidden budget: coins that beat the level for a player on the expected upgrade path, plus 3%.
+  const BUDGET_MARGIN = 1.03;
+  // Expected path: the player has spent this share of all shards earned so far on unit hull and power.
+  const PROFILE_SHARE = 1.0;
   // Level at which each unit becomes available (when the player reaches it). Verified by test/solve.js.
-  const UNLOCK_LEVEL = { sprinter: 1, phantom: 6, bulwark: 9, medic: 17 };
+  const UNLOCK_LEVEL = { sprinter: 1, phantom: 6, bulwark: 9, medic: 20 };
 
   // Damage types: kinetic (Cannon), energy (Laser), emp (Pulse), omni (Guardians / castle)
   const DMG_NAMES = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse', omni: 'Guardian' };
@@ -206,7 +209,7 @@
       }
     }
 
-    const count = Math.min(12, Math.max(L < 3 ? 2 : 3, 2 + Math.floor(L * 0.3)));
+    const count = Math.min(14, Math.max(L < 3 ? 2 : 3, 2 + Math.floor(L * 0.35)));
     const avail = L < 3 ? ['cannon'] : L < 6 ? ['cannon', 'laser'] : ['cannon', 'laser', 'pulse'];
     // Each level has a theme: most towers share one type, so matching units pay off.
     const trng = mulberry32(L * 31 + 9);
@@ -244,13 +247,13 @@
     }
 
     const kindMul = kind === 'boss' ? 1.6 : kind === 'mini' ? 1.2 : 1;
-    castle.max = Math.round((20 + 4 * L + 0.04 * L * L) * kindMul);
+    castle.max = Math.round((20 + 6 * L + 0.08 * L * L) * kindMul);
     castle.pulse = kind === 'boss' ? { every: 3.5, radius: 115, dmg: 14 }
       : kind === 'mini' ? { every: 5, radius: 95, dmg: 8 } : null;
 
     const lvl = {
       L, kind, limit: TIME_LIMITS[kind], path, towers, castle,
-      towerMult: 1 + 0.02 * (L - 1),
+      towerMult: 1 + 0.07 * (L - 1),
     };
     levelCache[L] = lvl;
     return lvl;
@@ -278,7 +281,26 @@
     const kind = levelKind(L);
     const mul = kind === 'boss' ? 2 : kind === 'mini' ? 1.5 : 1;
     const r = Math.round(base * mul);
-    return firstClear ? r : Math.max(1, Math.ceil(r / 3));
+    return firstClear ? r : Math.max(1, Math.ceil(r / 2));
+  }
+  /** Shards for a lost level: 15% to 40% of the first-clear reward, more the closer the castle was to falling. */
+  function failReward(L, damageFraction) {
+    const f = Math.max(0, Math.min(1, damageFraction || 0));
+    return Math.max(1, Math.ceil(shardReward(L, true) * (0.15 + 0.25 * f)));
+  }
+  function shardsBefore(L) {
+    let t = 0;
+    for (let i = 1; i < L; i++) t += shardReward(i, true);
+    return t;
+  }
+  /** Skill levels of the expected player at level L (used to size each level's coin budget). */
+  function profileSkills(L) {
+    const open = UNIT_ORDER.filter((k) => UNLOCK_LEVEL[k] <= L);
+    const h = Math.min(20, Math.floor(Math.sqrt(PROFILE_SHARE * shardsBefore(L) / (2 * open.length))));
+    const sk = {};
+    const prefix = { sprinter: 's', phantom: 'p', bulwark: 'b', medic: 'm' };
+    open.forEach((k) => { sk[prefix[k] + '_hull'] = h; sk[prefix[k] + '_pow'] = k === 'medic' ? Math.min(h, 10) : h; });
+    return sk;
   }
 
   // ---------- Battle ----------
@@ -295,7 +317,18 @@
     }
     return Math.round(10 + 3 * Math.pow(L, 1.35));
   }
-  /** Hidden budget: required coins + 5%, plus whatever the skill tree adds. */
+  /** Best split of coins between units for level L, e.g. [['bulwark', 75], ['medic', 25]]. */
+  function recommendedMix(L) {
+    const table = root.NTA_REQUIRED || REQ_FALLBACK_TABLE;
+    const names = { s: 'sprinter', p: 'phantom', b: 'bulwark', m: 'medic' };
+    let str = null;
+    if (table && table.mix) {
+      const last = table.length - 1;
+      str = table.mix[L] || (last >= 20 ? table.mix[last - 10 + (L % 10 === 0 ? 10 : L % 10)] : null);
+    }
+    return (str || 's100').split(',').map((p) => [names[p[0]], parseInt(p.slice(1), 10)]);
+  }
+  /** Hidden budget: required coins + 3%, plus whatever the skill tree adds. */
   function startingCoins(L, stats) {
     const req = requiredCoins(L);
     return Math.ceil(req * BUDGET_MARGIN) + Math.round(req * stats.coinPct) + stats.coinFlat;
@@ -461,7 +494,7 @@
     W, H, TIME_LIMITS, BUDGET_MARGIN, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
-    newBattle, spawn, usePhase, step, posAt,
+    newBattle, spawn, usePhase, step, posAt, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

@@ -420,8 +420,7 @@
     const lv = battle.lv;
     const counts = E.levelSummary(level);
     const chips = TOWER_ORDER.filter((t) => counts[t]).map((t) => `<span class="chip" style="--c:${E.TOWERS[t].color}">${counts[t]} ${E.TOWERS[t].name}</span>`).join('');
-    const rec = E.recommendedUnit(level, battle.stats);
-    const ru = E.UNITS[rec];
+    const mixTxt = E.recommendedMix(level).filter(([k]) => battle.stats.unit[k].unlocked).map(([k, pct]) => `<b style="color:${E.UNITS[k].color}">${pct}% ${E.UNITS[k].name}</b>`).join(', ');
     const fresh = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === level);
     const newUnitTxt = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
     const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS' : 'LEVEL';
@@ -433,7 +432,8 @@
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
       ${newUnitTxt}
       ${level === 1 ? '<p style="color:#ffd84d">How to play: you have a limited number of coins and every unit costs some. Tap a unit button, or hold it, to send units. Send them together so the towers cannot stop them all.</p>' : ''}
-      <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Plan your coins: when they are gone, you cannot send more.</p>
+      ${level >= 3 && save.shards >= 3 ? `<p style="color:#ffd84d">You have ${save.shards} unspent shards. Later levels cannot be won without upgrades.</p>` : ''}
+      <p>Best way to spend your coins: ${mixTxt}. When the coins are gone you cannot send more.</p>
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
     $('btn-start').onclick = beginBattle;
@@ -525,7 +525,7 @@
     if (!battle) return;
     const win = battle.status === 'win';
     const first = win && !save.cleared[level];
-    const reward = E.shardReward(level, first);
+    const reward = win ? E.shardReward(level, first) : E.failReward(level, 1 - battle.castle.hp / battle.castle.max);
     save.shards += reward;
     if (win) {
       save.cleared[level] = true;
@@ -538,9 +538,9 @@
     const fresh = win && E.UNIT_ORDER.find((k) => E.UNLOCK_LEVEL[k] === level + 1 && k !== 'sprinter');
     const unlockedNow = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit ahead: <b>${E.UNITS[fresh].name}</b> unlocks on level ${level + 1}!</p>` : '';
     $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
-      <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Try a better unit mix, send units together, or upgrade your skills.' : 'The castle held out. Upgrade your units or try a different mix.')}</p>
+      <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
       ${unlockedNow}
-      <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (consolation)' : ''} &middot; total ${save.shards}</p>
+      <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (for the damage you dealt)' : ''} &middot; total ${save.shards}</p>
       <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
       <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
     $('ov-result').classList.remove('hidden');
