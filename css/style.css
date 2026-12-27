@@ -190,3 +190,5 @@ body.land .hud-l { flex: 0 1 auto; }
 .unit-btn.hint { animation: pulse 0.9s infinite; border-color: var(--green); }
 .nav-btn { position: relative; }
 .nav-btn.dot::after { content: ""; position: absolute; top: 6px; right: calc(50% - 26px); width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+.pill-btn.dim { opacity: 0.5; }

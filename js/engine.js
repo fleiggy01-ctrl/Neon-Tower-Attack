@@ -4,29 +4,32 @@
 
   const W = 960, H = 540;
   const TIME_LIMITS = { normal: 90, mini: 100, boss: 150 };
-  const BASE_COIN_RATE = 0.5; // coins per second (1 coin every 2 seconds)
+  const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
+  const BUDGET_MARGIN = 1.05; // hidden: starting coins = coins needed to beat the level + 5%
+  // Level at which each unit becomes available (when the player reaches it). Verified by test/solve.js.
+  const UNLOCK_LEVEL = { sprinter: 1, phantom: 6, bulwark: 9, medic: 17 };
 
   // Damage types: kinetic (Cannon), energy (Laser), emp (Pulse), omni (Guardians / castle)
   const DMG_NAMES = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse', omni: 'Guardian' };
-  const WEAK_MULT = 1.4;
-  const BASE_RESIST = 0.5;
+  const WEAK_MULT = 1.5;
+  const BASE_RESIST = 0.4;
 
   const UNITS = {
     sprinter: { name: 'Sprinter', color: '#00f0ff', hp: 30, speed: 85, power: 4, cost: 1, res: 'kinetic', weak: 'emp', r: 7, key: '1',
       desc: 'Fast and cheap.' },
-    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 160, speed: 38, power: 16, cost: 4, res: 'energy', weak: 'kinetic', r: 10, key: '2',
+    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 150, speed: 48, power: 16, cost: 4, res: 'energy', weak: 'kinetic', r: 10, key: '3',
       desc: 'Slow heavy hitter.' },
-    phantom: { name: 'Phantom', color: '#a56bff', hp: 55, speed: 60, power: 6, cost: 2, res: 'emp', weak: 'energy', r: 8, key: '3',
+    phantom: { name: 'Phantom', color: '#a56bff', hp: 60, speed: 60, power: 7, cost: 2, resF: 0.2, res: 'emp', weak: 'energy', r: 8, key: '2',
       desc: 'Balanced all-rounder.' },
-    medic: { name: 'Medic', color: '#39ff88', hp: 40, speed: 55, power: 2, cost: 3, res: null, weak: null, r: 8, heal: 6, healRange: 70, key: '4',
+    medic: { name: 'Medic', color: '#39ff88', hp: 40, speed: 55, power: 2, cost: 3, res: null, weak: null, r: 8, heal: 16, healRange: 70, key: '4',
       desc: 'Heals nearby units.' },
   };
-  const UNIT_ORDER = ['sprinter', 'bulwark', 'phantom', 'medic'];
+  const UNIT_ORDER = ['sprinter', 'phantom', 'bulwark', 'medic'];
 
   const TOWERS = {
     cannon: { name: 'Cannon', dt: 'kinetic', color: '#ff9a1f', range: 125, dmg: 12, rate: 1.0 },
-    laser: { name: 'Laser', dt: 'energy', color: '#fff23d', range: 150, dmg: 2.5, rate: 4.0 },
-    pulse: { name: 'Pulse', dt: 'emp', color: '#4d8dff', range: 95, dmg: 9, rate: 0.7, aoe: true },
+    laser: { name: 'Laser', dt: 'energy', color: '#fff23d', range: 150, dmg: 4.5, rate: 4.0 },
+    pulse: { name: 'Pulse', dt: 'emp', color: '#4d8dff', range: 95, dmg: 18, rate: 0.7, aoe: true },
     guardian: { name: 'Guardian', dt: 'omni', color: '#ff3355', range: 165, dmg: 13, rate: 1.1, big: true },
   };
   const COUNTER = { kinetic: 'sprinter', energy: 'bulwark', emp: 'phantom' };
@@ -35,77 +38,77 @@
   // cost(l) = shards needed to go from level l to l+1
   const lin = (c0) => (l) => c0 + 2 * l;
   const SKILLS = [
-    // Economy
-    { id: 'coin', branch: 'Economy', name: 'Coin Flow', desc: '+12% coin generation per level', max: 20, cost: lin(1) },
-    { id: 'seed', branch: 'Economy', name: 'Seed Capital', desc: '+2 starting coins per level', max: 5, cost: lin(1), req: ['coin', 1] },
-    { id: 'surge', branch: 'Economy', name: 'Double Coin', desc: '+8% chance a coin counts double', max: 5, cost: lin(2), req: ['coin', 3] },
+    // Economy: extra starting coins on top of the hidden level budget
+    { id: 'chest', branch: 'Economy', name: 'War Chest', desc: '+4% starting coins per level', max: 20, cost: lin(1) },
+    { id: 'seed', branch: 'Economy', name: 'Pocket Change', desc: '+2 starting coins per level', max: 10, cost: lin(1), req: ['chest', 1] },
+    { id: 'surge', branch: 'Economy', name: 'Free Deploy', desc: '+4% chance a deployed unit costs nothing', max: 5, cost: lin(2), req: ['chest', 3] },
     // Sprinter
-    { id: 's_hull', branch: 'Sprinter', name: 'Sprinter Hull', desc: '+20% health', max: 20, cost: lin(1) },
-    { id: 's_pow', branch: 'Sprinter', name: 'Sprinter Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['s_hull', 1] },
-    { id: 's_plate', branch: 'Sprinter', name: 'Anti-Cannon Plating', desc: 'Takes less Cannon damage', max: 4, cost: lin(2), req: ['s_hull', 2] },
-    // Bulwark
-    { id: 'b_unlock', branch: 'Bulwark', name: 'Unlock Bulwark', desc: 'Heavy unit, resists Laser', max: 1, cost: () => 4, req: ['s_hull', 1] },
-    { id: 'b_hull', branch: 'Bulwark', name: 'Bulwark Hull', desc: '+20% health', max: 20, cost: lin(1), req: ['b_unlock', 1] },
-    { id: 'b_pow', branch: 'Bulwark', name: 'Bulwark Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['b_unlock', 1] },
-    { id: 'b_plate', branch: 'Bulwark', name: 'Anti-Laser Plating', desc: 'Takes less Laser damage', max: 4, cost: lin(2), req: ['b_hull', 2] },
+    { id: 's_hull', branch: 'Sprinter', unit: 'sprinter', name: 'Sprinter Hull', desc: '+20% health', max: 20, cost: lin(1) },
+    { id: 's_pow', branch: 'Sprinter', unit: 'sprinter', name: 'Sprinter Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['s_hull', 1] },
+    { id: 's_plate', branch: 'Sprinter', unit: 'sprinter', name: 'Anti-Cannon Plating', desc: 'Takes less Cannon damage', max: 4, cost: lin(2), req: ['s_hull', 2] },
+    // Bulwark (unit unlocks at its level, upgrades open with it)
+    { id: 'b_hull', branch: 'Bulwark', unit: 'bulwark', name: 'Bulwark Hull', desc: '+20% health', max: 20, cost: lin(1) },
+    { id: 'b_pow', branch: 'Bulwark', unit: 'bulwark', name: 'Bulwark Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['b_hull', 1] },
+    { id: 'b_plate', branch: 'Bulwark', unit: 'bulwark', name: 'Anti-Laser Plating', desc: 'Takes less Laser damage', max: 4, cost: lin(2), req: ['b_hull', 2] },
     // Phantom
-    { id: 'p_unlock', branch: 'Phantom', name: 'Unlock Phantom', desc: 'All-rounder, resists Pulse', max: 1, cost: () => 6, req: ['b_unlock', 1] },
-    { id: 'p_hull', branch: 'Phantom', name: 'Phantom Hull', desc: '+20% health', max: 20, cost: lin(1), req: ['p_unlock', 1] },
-    { id: 'p_pow', branch: 'Phantom', name: 'Phantom Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['p_unlock', 1] },
-    { id: 'p_plate', branch: 'Phantom', name: 'Anti-Pulse Plating', desc: 'Takes less Pulse damage', max: 4, cost: lin(2), req: ['p_hull', 2] },
+    { id: 'p_hull', branch: 'Phantom', unit: 'phantom', name: 'Phantom Hull', desc: '+20% health', max: 20, cost: lin(1) },
+    { id: 'p_pow', branch: 'Phantom', unit: 'phantom', name: 'Phantom Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['p_hull', 1] },
+    { id: 'p_plate', branch: 'Phantom', unit: 'phantom', name: 'Anti-Pulse Plating', desc: 'Takes less Pulse damage', max: 4, cost: lin(2), req: ['p_hull', 2] },
     // Medic
-    { id: 'm_unlock', branch: 'Medic', name: 'Unlock Medic', desc: 'Heals nearby units', max: 1, cost: () => 8, req: ['p_unlock', 1] },
-    { id: 'm_hull', branch: 'Medic', name: 'Medic Hull', desc: '+20% health', max: 20, cost: lin(1), req: ['m_unlock', 1] },
-    { id: 'm_pow', branch: 'Medic', name: 'Nano Repair', desc: '+20% healing speed', max: 10, cost: lin(1), req: ['m_unlock', 1] },
-    { id: 'm_field', branch: 'Medic', name: 'Heal Field', desc: '+12 healing range', max: 3, cost: lin(2), req: ['m_hull', 2] },
+    { id: 'm_hull', branch: 'Medic', unit: 'medic', name: 'Medic Hull', desc: '+20% health', max: 20, cost: lin(1) },
+    { id: 'm_pow', branch: 'Medic', unit: 'medic', name: 'Nano Repair', desc: '+20% healing speed', max: 10, cost: lin(1), req: ['m_hull', 1] },
+    { id: 'm_field', branch: 'Medic', unit: 'medic', name: 'Heal Field', desc: '+12 healing range', max: 3, cost: lin(2), req: ['m_hull', 2] },
     // Tactics
-    { id: 'drive', branch: 'Tactics', name: 'Overdrive', desc: '+4% unit speed', max: 6, cost: lin(2), req: ['coin', 2] },
-    { id: 'phase', branch: 'Tactics', name: 'Phase Shift', desc: 'Active (Space): all units invulnerable. +0.5s per level', max: 5, cost: lin(3), req: ['coin', 2] },
+    { id: 'drive', branch: 'Tactics', name: 'Overdrive', desc: '+4% unit speed', max: 6, cost: lin(2), req: ['chest', 2] },
+    { id: 'phase', branch: 'Tactics', name: 'Phase Shift', desc: 'Active (Space): all units invulnerable. +0.5s per level', max: 5, cost: lin(3), req: ['chest', 2] },
     { id: 'phase_cd', branch: 'Tactics', name: 'Quick Cycle', desc: 'Phase Shift cooldown -4s', max: 4, cost: lin(2), req: ['phase', 1] },
   ];
   const SKILL_BY_ID = {};
   SKILLS.forEach((s) => { SKILL_BY_ID[s.id] = s; });
-  const BRANCHES = ['Economy', 'Sprinter', 'Bulwark', 'Phantom', 'Medic', 'Tactics'];
+  const BRANCHES = ['Economy', 'Sprinter', 'Phantom', 'Bulwark', 'Medic', 'Tactics'];
 
   function skillLevel(sk, id) { return (sk && sk[id]) || 0; }
-  function skillUnlocked(sk, id) {
+  /** `reached` = highest level the player has reached; unit upgrades open when their unit unlocks. */
+  function unitAvailable(key, reached) { return (reached || 1) >= UNLOCK_LEVEL[key]; }
+  function skillLockReason(sk, id, reached) {
     const s = SKILL_BY_ID[id];
-    return !s.req || skillLevel(sk, s.req[0]) >= s.req[1];
+    if (s.unit && !unitAvailable(s.unit, reached)) return 'Reach level ' + UNLOCK_LEVEL[s.unit];
+    if (s.req && skillLevel(sk, s.req[0]) < s.req[1]) return 'Needs ' + SKILL_BY_ID[s.req[0]].name + ' level ' + s.req[1];
+    return null;
   }
+  function skillUnlocked(sk, id, reached) { return skillLockReason(sk, id, reached) === null; }
   function skillCost(sk, id) {
     const s = SKILL_BY_ID[id];
     const l = skillLevel(sk, id);
     return l >= s.max ? null : s.cost(l);
   }
-  /** Returns new skills object if purchase succeeded (shards spent are returned as cost), else null. */
-  function canBuySkill(sk, shards, id) {
+  function canBuySkill(sk, shards, id, reached) {
     const c = skillCost(sk, id);
-    return c !== null && skillUnlocked(sk, id) && shards >= c;
+    return c !== null && skillUnlocked(sk, id, reached) && shards >= c;
   }
 
-  function deriveStats(sk) {
+  function deriveStats(sk, reached) {
     const L = (id) => skillLevel(sk, id);
     const unit = {};
     const prefix = { sprinter: 's', bulwark: 'b', phantom: 'p', medic: 'm' };
     UNIT_ORDER.forEach((k) => {
       const p = prefix[k];
       const u = UNITS[k];
-      const unlocked = k === 'sprinter' || L(p + '_unlock') > 0;
       const plate = L(p + '_plate');
       unit[k] = {
-        unlocked,
+        unlocked: unitAvailable(k, reached),
         hp: u.hp * (1 + 0.2 * L(p + '_hull')),
         power: u.power * (k === 'medic' ? 1 : 1 + 0.2 * L(p + '_pow')),
         speed: u.speed * (1 + 0.04 * L('drive')),
-        resF: BASE_RESIST * (1 - 0.1 * plate),
+        resF: (u.resF || BASE_RESIST) * (1 - 0.1 * plate),
         heal: k === 'medic' ? u.heal * (1 + 0.2 * L('m_pow')) : 0,
         healRange: k === 'medic' ? u.healRange + 12 * L('m_field') : 0,
       };
     });
     return {
-      coinRate: BASE_COIN_RATE * (1 + 0.12 * L('coin')),
-      startCoins: 3 + 2 * L('seed'),
-      surge: 0.08 * L('surge'),
+      coinPct: 0.04 * L('chest'),
+      coinFlat: 2 * L('seed'),
+      free: 0.04 * L('surge'),
       unit,
       phaseDur: L('phase') > 0 ? 1.5 + 0.5 * L('phase') : 0,
       phaseCd: 32 - 4 * L('phase_cd'),
@@ -203,9 +206,21 @@
       }
     }
 
-    const count = Math.min(12, 2 + Math.floor(L * 0.4));
+    const count = Math.min(12, Math.max(L < 3 ? 2 : 3, 2 + Math.floor(L * 0.3)));
     const avail = L < 3 ? ['cannon'] : L < 6 ? ['cannon', 'laser'] : ['cannon', 'laser', 'pulse'];
-    const offset = Math.floor(rng() * avail.length);
+    // Each level has a theme: most towers share one type, so matching units pay off.
+    const trng = mulberry32(L * 31 + 9);
+    const theme = L < 3 ? 'cannon' : L === 3 ? 'laser' : L === 6 ? 'pulse' : avail[Math.floor(trng() * avail.length)];
+    const others = avail.filter((t) => t !== theme);
+    const kinds = [];
+    const domN = others.length ? Math.ceil(count * 0.55) : count;
+    for (let k = 0; k < count; k++) kinds.push(k < domN ? theme : others[(k - domN) % others.length]);
+    // Area towers hit whole groups, so keep their number reasonable.
+    let pulses = 0;
+    for (let k = 0; k < kinds.length; k++) {
+      if (kinds[k] === 'pulse' && ++pulses > 4) kinds[k] = theme === 'pulse' ? 'cannon' : others.find((t) => t !== 'pulse') || 'cannon';
+    }
+    for (let k = kinds.length - 1; k > 0; k--) { const j = Math.floor(trng() * (k + 1)); const tmp = kinds[k]; kinds[k] = kinds[j]; kinds[j] = tmp; }
     const towers = [];
     const place = (type, target) => {
       const sorted = cands
@@ -221,7 +236,7 @@
     };
     const span = path.len - 300;
     for (let k = 0; k < count; k++) {
-      place(avail[(k + offset) % avail.length], 150 + ((k + 0.5) / count) * span);
+      place(kinds[k], 150 + ((k + 0.5) / count) * span);
     }
     const guardians = kind === 'boss' ? 2 : kind === 'mini' ? 1 : 0;
     for (let k = 0; k < guardians; k++) {
@@ -229,13 +244,13 @@
     }
 
     const kindMul = kind === 'boss' ? 1.6 : kind === 'mini' ? 1.2 : 1;
-    castle.max = Math.round((20 + 7 * L + 0.5 * L * L) * kindMul);
+    castle.max = Math.round((20 + 4 * L + 0.04 * L * L) * kindMul);
     castle.pulse = kind === 'boss' ? { every: 3.5, radius: 115, dmg: 14 }
       : kind === 'mini' ? { every: 5, radius: 95, dmg: 8 } : null;
 
     const lvl = {
       L, kind, limit: TIME_LIMITS[kind], path, towers, castle,
-      towerMult: 1 + 0.06 * (L - 1),
+      towerMult: 1 + 0.02 * (L - 1),
     };
     levelCache[L] = lvl;
     return lvl;
@@ -267,21 +282,50 @@
   }
 
   // ---------- Battle ----------
-  function newBattle(L, skills) {
+  const REQ_FALLBACK_TABLE = (typeof module !== 'undefined' && module.exports) ? (function () { try { return require('./required.js'); } catch (e) { return null; } })() : null;
+  // Coins the level needs with base units (no upgrades), found by test/solve.js and stored in js/required.js.
+  function requiredCoins(L) {
+    const table = root.NTA_REQUIRED || REQ_FALLBACK_TABLE;
+    if (table && table[L]) return table[L];
+    const last = table ? table.length - 1 : 0;
+    if (last >= 20) {
+      // beyond the table, repeat the last ten levels (same boss rhythm) with 1.2% growth per level
+      const idx = last - 10 + (L % 10 === 0 ? 10 : L % 10);
+      return Math.round(table[idx] * (1 + 0.012 * (L - idx)));
+    }
+    return Math.round(10 + 3 * Math.pow(L, 1.35));
+  }
+  /** Hidden budget: required coins + 5%, plus whatever the skill tree adds. */
+  function startingCoins(L, stats) {
+    const req = requiredCoins(L);
+    return Math.ceil(req * BUDGET_MARGIN) + Math.round(req * stats.coinPct) + stats.coinFlat;
+  }
+
+  /** opts: { rng, coins } (rng and coins overrides are for tests and the solver). */
+  function newBattle(L, skills, reached, opts) {
+    const o = opts || {};
     const lv = makeLevel(L);
-    const stats = deriveStats(skills);
+    const stats = deriveStats(skills, reached);
+    const trng = mulberry32(L * 131 + 5);
     return {
-      L, lv, stats, status: 'run', t: 0, limit: lv.limit,
-      coins: stats.startCoins, coinTimer: 0,
+      L, lv, stats, status: 'run', t: 0, limit: lv.limit, loseReason: null,
+      rng: o.rng || Math.random,
+      coins: o.coins !== undefined ? o.coins : startingCoins(L, stats), startCoins: 0,
       units: [], towers: lv.towers.map((t) => ({
-        type: t.type, x: t.x, y: t.y, cd: 0.6 + Math.random() * 0.6, angle: 0, flash: 0,
+        type: t.type, x: t.x, y: t.y, cd: 0.6 + trng() * 0.6, angle: 0, flash: 0,
         range: TOWERS[t.type].range, dmg: TOWERS[t.type].dmg * lv.towerMult,
         rate: TOWERS[t.type].rate, dt: TOWERS[t.type].dt, aoe: !!TOWERS[t.type].aoe,
       })),
       castle: { x: lv.castle.x, y: lv.castle.y, r: lv.castle.r, hp: lv.castle.max, max: lv.castle.max, pulseCd: lv.castle.pulse ? lv.castle.pulse.every : 0, flash: 0 },
       phaseT: 0, phaseCdT: 0,
-      fx: [], events: [], nextId: 1, coinsEarned: 0,
+      fx: [], events: [], nextId: 1,
     };
+  }
+
+  function cheapestUnit(s) {
+    let c = Infinity;
+    UNIT_ORDER.forEach((k) => { if (s.stats.unit[k].unlocked) c = Math.min(c, UNITS[k].cost); });
+    return c;
   }
 
   function dmgFactor(u, dt) {
@@ -295,7 +339,8 @@
     const us = s.stats.unit[key];
     const def = UNITS[key];
     if (!us || !us.unlocked || s.coins < def.cost) return false;
-    s.coins -= def.cost;
+    const free = s.stats.free > 0 && s.rng() < s.stats.free;
+    if (!free) s.coins -= def.cost;
     const p = s.lv.path.pts[0];
     s.units.push({
       id: s.nextId++, key, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
@@ -326,16 +371,6 @@
     if (s.phaseT > 0) s.phaseT = Math.max(0, s.phaseT - dt);
     if (s.phaseCdT > 0) s.phaseCdT = Math.max(0, s.phaseCdT - dt);
 
-    // coins
-    s.coinTimer += dt * s.stats.coinRate;
-    while (s.coinTimer >= 1) {
-      s.coinTimer -= 1;
-      const bonus = Math.random() < s.stats.surge ? 2 : 1;
-      s.coins += bonus;
-      s.coinsEarned += bonus;
-      s.events.push({ type: 'coin', n: bonus });
-    }
-
     const path = s.lv.path;
     // units
     for (const u of s.units) {
@@ -344,11 +379,9 @@
       const p = posAt(path, u.s);
       u.x = p.x; u.y = p.y;
       if (u.heal > 0) {
-        for (const o of s.units) {
-          if (o !== u && o.hp < o.max && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange) {
-            o.hp = Math.min(o.max, o.hp + u.heal * dt);
-          }
-        }
+        // healing is shared between the injured units in range, so big groups get less each
+        const hurt = s.units.filter((o) => o !== u && o.hp < o.max && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange);
+        for (const o of hurt) o.hp = Math.min(o.max, o.hp + u.heal * dt / hurt.length);
       }
     }
     // arrivals
@@ -379,9 +412,9 @@
       t.angle = Math.atan2(target.y - t.y, target.x - t.x);
       const col = TOWERS[t.type].color;
       if (t.aoe) {
-        for (const u of s.units) {
-          if (u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range) damageUnit(s, u, t.dmg, t.dt);
-        }
+        // a pulse hits the leading units in range, up to PULSE_TARGETS
+        const inRange = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range).sort((a, b) => b.s - a.s);
+        for (let i = 0; i < inRange.length && i < PULSE_TARGETS; i++) damageUnit(s, inRange[i], t.dmg, t.dt);
         s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 8, r1: t.range, life: 0.35, t: 0, color: col });
         s.events.push({ type: 'shot', tt: 'pulse' });
       } else {
@@ -399,9 +432,8 @@
         s.castle.pulseCd = cp.every;
         const d = cp.dmg * s.lv.towerMult;
         let any = false;
-        for (const u of s.units) {
-          if (u.hp > 0 && Math.hypot(u.x - s.castle.x, u.y - s.castle.y) <= cp.radius) { damageUnit(s, u, d, 'omni'); any = true; }
-        }
+        const near = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - s.castle.x, u.y - s.castle.y) <= cp.radius).sort((a, b) => b.s - a.s);
+        for (let i = 0; i < near.length && i < CASTLE_PULSE_TARGETS; i++) { damageUnit(s, near[i], d, 'omni'); any = true; }
         s.fx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, r0: 20, r1: cp.radius, life: 0.5, t: 0, color: '#ff3355' });
         if (any) s.events.push({ type: 'shot', tt: 'castle' });
       }
@@ -418,14 +450,15 @@
     });
 
     if (s.castle.hp <= 0) { s.castle.hp = 0; s.status = 'win'; s.events.push({ type: 'win' }); }
-    else if (s.t >= s.limit) { s.t = s.limit; s.status = 'lose'; s.events.push({ type: 'lose' }); }
+    else if (s.t >= s.limit) { s.t = s.limit; s.status = 'lose'; s.loseReason = 'time'; s.events.push({ type: 'lose' }); }
+    else if (!s.units.length && s.coins < cheapestUnit(s)) { s.status = 'lose'; s.loseReason = 'broke'; s.events.push({ type: 'lose' }); }
 
     for (const f of s.fx) f.t += dt;
     s.fx = s.fx.filter((f) => f.t < f.life);
   }
 
   const api = {
-    W, H, TIME_LIMITS, BASE_COIN_RATE, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
+    W, H, TIME_LIMITS, BUDGET_MARGIN, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
     newBattle, spawn, usePhase, step, posAt,
