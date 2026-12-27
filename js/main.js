@@ -154,6 +154,7 @@
   }
   function renderMenu(resetScroll) {
     $('shards').textContent = save.shards;
+    $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
     renderRoad();
     renderTree();
     if (resetScroll) scrollRoadToCurrent();
@@ -313,6 +314,7 @@
       save.skills[id] = E.skillLevel(save.skills, id) + 1;
       persist(); M.sfx('coin');
       $('shards').textContent = save.shards;
+      $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
       renderTree();
       return;
     }
@@ -400,6 +402,7 @@
       <div class="chips">${chips}</div>
       <p>Castle health <b>${lv.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
+      ${level === 1 ? '<p style="color:#ffd84d">How to play: coins arrive every 2 seconds. Tap a unit button at the bottom to send it. Reach the castle to damage it.</p>' : ''}
       <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Towers shoot one unit at a time, so save coins and send a big wave.</p>
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
@@ -736,6 +739,8 @@
       lastHud = key;
       document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost));
     }
+    const nudge = level === 1 && !s.units.length && s.t < 25;
+    document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('hint', nudge && s.coins >= E.UNITS[b.dataset.unit].cost));
     const pb = $('btn-phase');
     if (s.stats.phaseDur > 0) {
       const frac = s.phaseCdT / s.stats.phaseCd;
