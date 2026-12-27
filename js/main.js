@@ -323,9 +323,9 @@
   });
 
   $('btn-play').onclick = () => {
-    M.init();
-    M.setMuted(settings.muted);
-    goMenu('road');
+    // Audio problems must never block starting the game.
+    try { M.init(); M.setMuted(settings.muted); } catch (e) { console.warn('Audio unavailable', e); }
+    try { goMenu('road'); } catch (e) { console.error(e); toast('Could not open menu: ' + e.message); show('menu'); }
   };
   function goMenu(t) {
     leaveBattleHistory();
@@ -334,7 +334,7 @@
     show('menu');
     renderMenu();
     setTab(t || tab);
-    M.setMode('menu', 1);
+    try { M.setMode('menu', 1); } catch (e) { console.warn('Audio unavailable', e); }
   }
 
   // ---------- Battle ----------
@@ -779,9 +779,11 @@
   // ---------- Boot ----------
   M.muted = settings.muted;
   applyOrientation();
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
-  }
+  try {
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
+    }
+  } catch (e) { /* offline support is optional */ }
 
   // For testing / debugging from the console.
   window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
