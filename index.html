@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Tower Attack</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- Title -->
+  <section id="screen-title" class="screen active">
+    <div class="title-box">
+      <h1 class="logo">NEON <span>TOWER</span> ATTACK</h1>
+      <p class="tag">Send the swarm. Break the towers' aim. Take the castle.</p>
+      <button id="btn-play" class="btn big">PLAY</button>
+      <p class="hint small">Sound on for the full experience.</p>
+    </div>
+  </section>
+
+  <!-- Menu: levels + skill tree -->
+  <section id="screen-menu" class="screen">
+    <header class="bar">
+      <h2 class="logo small-logo">NEON <span>TOWER</span> ATTACK</h2>
+      <div class="bar-right">
+        <div class="shards" title="Spend shards in the Skill Tree"><b id="shards">0</b> shards</div>
+        <button id="btn-mute" class="btn tiny" title="Mute / unmute music">Music: On</button>
+      </div>
+    </header>
+    <nav class="tabs">
+      <button id="tab-levels" class="tab active">LEVELS</button>
+      <button id="tab-tree" class="tab">SKILL TREE</button>
+    </nav>
+    <div id="levels" class="panel"></div>
+    <div id="tree" class="panel hidden"></div>
+    <footer class="foot small">
+      <button id="btn-reset" class="link">Reset progress</button>
+    </footer>
+  </section>
+
+  <!-- Battle -->
+  <section id="screen-battle" class="screen">
+    <div class="hud">
+      <div class="hud-l"><span id="hud-level" class="hud-title">LEVEL 1</span><span id="hud-kind" class="badge"></span></div>
+      <div class="hud-castle" title="Castle health">
+        <span class="small">CASTLE</span>
+        <div class="hpbar"><div id="hud-hp"></div><span id="hud-hp-text"></span></div>
+      </div>
+      <div id="hud-time" class="hud-time" title="Time left">90</div>
+      <div id="hud-coins" class="hud-coins" title="Coins"><span class="coin"></span><b id="coins">0</b><small id="coin-rate"></small></div>
+    </div>
+
+    <div id="stage">
+      <canvas id="game" width="960" height="540"></canvas>
+
+      <div id="ov-ready" class="overlay hidden"></div>
+      <div id="ov-pause" class="overlay hidden">
+        <h2>PAUSED</h2>
+        <button id="btn-resume" class="btn">Resume</button>
+        <button id="btn-quit1" class="btn ghost">Quit level</button>
+      </div>
+      <div id="ov-result" class="overlay hidden"></div>
+    </div>
+
+    <div class="controls">
+      <div id="unit-bar" class="unit-bar"></div>
+      <div class="side-btns">
+        <button id="btn-phase" class="btn phase hidden" title="Phase Shift (Space)"><span class="fill"></span><span class="lbl">PHASE [Space]</span></button>
+        <button id="btn-pause" class="btn tiny">Pause</button>
+      </div>
+    </div>
+    <div class="legend small">
+      <span class="chip" style="--c:#ff9a1f">Cannon · kinetic</span>
+      <span class="chip" style="--c:#fff23d">Laser · energy</span>
+      <span class="chip" style="--c:#4d8dff">Pulse · EMP (hits groups)</span>
+      <span class="chip" style="--c:#ff3355">Guardian · hits everything</span>
+    </div>
+  </section>
+</div>
+
+<script src="js/engine.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
