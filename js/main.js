@@ -4,8 +4,10 @@
   const E = window.Engine, M = window.Music;
   const $ = (id) => document.getElementById(id);
   const SAVE_KEY = 'neonTowerAttack.v1';
+  const SET_KEY = 'neonTowerAttack.settings';
   const DT_LABEL = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse' };
   const TOWER_ORDER = ['cannon', 'laser', 'pulse', 'guardian'];
+  const TAU = Math.PI * 2;
 
   // ---------- Save data ----------
   function loadSave() {
@@ -13,21 +15,125 @@
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (!raw || typeof raw !== 'object') return fresh;
-      const out = fresh;
-      out.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
-      out.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
+      fresh.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
+      fresh.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
       E.SKILLS.forEach((s) => {
         const v = Math.floor(Number(raw.skills && raw.skills[s.id])) || 0;
-        if (v > 0) out.skills[s.id] = Math.min(v, s.max);
+        if (v > 0) fresh.skills[s.id] = Math.min(v, s.max);
       });
       if (raw.cleared && typeof raw.cleared === 'object') {
-        Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) out.cleared[k] = true; });
+        Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) fresh.cleared[k] = true; });
       }
-      return out;
-    } catch (e) { return fresh; }
+    } catch (e) { /* use defaults */ }
+    return fresh;
   }
   let save = loadSave();
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* storage unavailable */ } }
+
+  // ---------- Settings ----------
+  function loadSettings() {
+    const def = { orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait', chosen: false, muted: false };
+    try {
+      const r = JSON.parse(localStorage.getItem(SET_KEY));
+      if (r && typeof r === 'object') {
+        if (r.chosen && (r.orientation === 'portrait' || r.orientation === 'landscape')) { def.orientation = r.orientation; def.chosen = true; }
+        def.muted = !!r.muted;
+      }
+    } catch (e) { /* defaults */ }
+    return def;
+  }
+  const settings = loadSettings();
+  function persistSettings() { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } }
+  const isPortrait = () => settings.orientation === 'portrait';
+
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(toast.h);
+    toast.h = setTimeout(() => t.classList.add('hidden'), 2600);
+  }
+
+  // ---------- Full screen / orientation ----------
+  const docEl = document.documentElement;
+  const fsReq = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const isStandalone = () => window.matchMedia('(display-mode: fullscreen)').matches || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  function lockOrientation() {
+    try {
+      if (screen.orientation && screen.orientation.lock && (isFs() || isStandalone())) {
+        screen.orientation.lock(isPortrait() ? 'portrait' : 'landscape').catch(() => {});
+      }
+    } catch (e) { /* not supported */ }
+  }
+  function toggleFullscreen() {
+    if (!fsReq) return;
+    if (isFs()) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else {
+      const p = fsReq.call(docEl);
+      if (p && p.then) p.then(lockOrientation).catch(() => toast('Full screen was blocked by the browser'));
+    }
+  }
+  document.addEventListener('fullscreenchange', syncSettingsUi);
+  document.addEventListener('webkitfullscreenchange', syncSettingsUi);
+
+  function applyOrientation() {
+    document.body.classList.toggle('land', !isPortrait());
+    document.body.classList.toggle('portrait', isPortrait());
+    if (battle) { bgCanvas = makeBackground(battle.lv.kind); }
+    fitCanvas();
+    syncSettingsUi();
+  }
+  function setOrientation(o, userChoice) {
+    settings.orientation = o;
+    if (userChoice) { settings.chosen = true; persistSettings(); lockOrientation(); }
+    applyOrientation();
+    if (userChoice) {
+      const devicePortrait = window.innerHeight >= window.innerWidth;
+      if ((o === 'portrait') !== devicePortrait && !isFs() && !isStandalone()) {
+        toast(o === 'landscape' ? 'Turn your phone sideways, or use full screen' : 'Hold your phone upright');
+      }
+    }
+  }
+  window.addEventListener('resize', () => {
+    // Follow the device until the player picks a view themselves.
+    if (!settings.chosen) {
+      const o = window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+      if (o !== settings.orientation) { setOrientation(o, false); return; }
+    }
+    fitCanvas();
+    if (tab === 'road' && $('screen-menu').classList.contains('active')) { /* keep scroll */ }
+  });
+
+  function syncSettingsUi() {
+    $('set-music-v').textContent = M.muted ? 'Off' : 'On';
+    $('set-orient-v').textContent = isPortrait() ? 'Portrait' : 'Landscape';
+    $('set-fs-v').textContent = isFs() ? 'On' : 'Off';
+    $('set-fs').classList.toggle('hidden', !fsReq);
+    $('fs-hint').classList.toggle('hidden', !!fsReq);
+  }
+  $('btn-settings').onclick = openSettings;
+  $('btn-pause-settings').onclick = openSettings;
+  function openSettings() { syncSettingsUi(); $('settings').classList.remove('hidden'); }
+  $('set-close').onclick = () => $('settings').classList.add('hidden');
+  $('settings').addEventListener('pointerdown', (e) => { if (e.target === $('settings')) $('settings').classList.add('hidden'); });
+  $('set-music').onclick = () => { M.setMuted(!M.muted); settings.muted = M.muted; persistSettings(); syncSettingsUi(); };
+  $('set-orient').onclick = () => setOrientation(isPortrait() ? 'landscape' : 'portrait', true);
+  $('set-fs').onclick = toggleFullscreen;
+  $('set-reset').onclick = () => {
+    const b = $('set-reset');
+    if (!b.dataset.arm) {
+      b.dataset.arm = '1'; b.querySelector('b').textContent = 'Tap again';
+      setTimeout(() => { delete b.dataset.arm; b.querySelector('b').textContent = 'Reset'; }, 3000);
+      return;
+    }
+    delete b.dataset.arm; b.querySelector('b').textContent = 'Reset';
+    save = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
+    persist(); renderMenu(true);
+    $('settings').classList.add('hidden');
+    if (battle) goMenu('road');
+    toast('Progress erased');
+  };
 
   // ---------- Screens ----------
   const screens = ['title', 'menu', 'battle'];
@@ -36,103 +142,226 @@
   }
 
   // ---------- Menu ----------
-  let tab = 'levels';
+  let tab = 'road';
+  let treeBranch = 'Economy', treeSel = 'coin';
   function setTab(t) {
     tab = t;
-    $('tab-levels').classList.toggle('active', t === 'levels');
-    $('tab-tree').classList.toggle('active', t === 'tree');
-    $('levels').classList.toggle('hidden', t !== 'levels');
+    $('nav-road').classList.toggle('active', t === 'road');
+    $('nav-tree').classList.toggle('active', t === 'tree');
+    $('road').classList.toggle('hidden', t !== 'road');
     $('tree').classList.toggle('hidden', t !== 'tree');
+    if (t === 'road') scrollRoadToCurrent();
   }
-  function renderMenu() {
+  function renderMenu(resetScroll) {
     $('shards').textContent = save.shards;
-    renderLevels();
+    renderRoad();
     renderTree();
+    if (resetScroll) scrollRoadToCurrent();
   }
-  function renderLevels() {
-    const maxShown = Math.min(300, Math.ceil((save.unlocked + 4) / 10) * 10);
-    let html = '<p class="lv-help">Beat a level to unlock the next. <i style="color:#ff9a1f">Orange</i> = mini boss (every 10th from 5). <i style="color:#ff3355">Red</i> = boss (every 10th). Beating levels earns <i style="color:#ffd84d">shards</i> for the Skill Tree.</p><div class="level-grid">';
-    for (let L = 1; L <= maxShown; L++) {
-      const kind = E.levelKind(L);
-      const locked = L > save.unlocked;
-      const cls = ['lv', kind === 'normal' ? '' : kind, save.cleared[L] ? 'done' : '', L === save.unlocked ? 'current' : '', locked ? 'locked' : ''].join(' ');
-      const label = kind === 'boss' ? 'BOSS' : kind === 'mini' ? 'MINI' : (save.cleared[L] ? 'WON' : '');
-      html += `<button class="${cls}" data-lv="${L}" ${locked ? 'disabled' : ''}>${L}<small>${label}</small></button>`;
+  $('nav-road').onclick = () => setTab('road');
+  $('nav-tree').onclick = () => setTab('tree');
+
+  // --- Road map ---
+  const RW = 360;
+  let roadInfo = null;
+  function roadPoint(i) {
+    return { x: Math.round(180 + 100 * Math.sin(i * 0.95 + 0.4)), y: roadInfo.H - roadInfo.padBot - (i - 1) * roadInfo.step };
+  }
+  function smooth(p) {
+    let d = `M${p[0].x},${p[0].y}`;
+    for (let k = 1; k < p.length - 1; k++) {
+      d += ` Q${p[k].x},${p[k].y} ${(p[k].x + p[k + 1].x) / 2},${(p[k].y + p[k + 1].y) / 2}`;
     }
-    $('levels').innerHTML = html + '</div>';
+    const l = p[p.length - 1];
+    return d + ` L${l.x},${l.y}`;
+  }
+  function renderRoad() {
+    const N = Math.min(300, Math.max(20, Math.ceil((save.unlocked + 6) / 10) * 10));
+    roadInfo = { N, step: 96, padTop: 110, padBot: 120 };
+    roadInfo.H = roadInfo.padTop + roadInfo.padBot + (N - 1) * roadInfo.step;
+    const pts = [{ x: 180, y: roadInfo.H - 30 }];
+    for (let i = 1; i <= N; i++) pts.push(roadPoint(i));
+    pts.push({ x: pts[N].x, y: pts[N].y - 70 });
+    const d = smooth(pts);
+    const cur = Math.min(save.unlocked, N);
+    const curY = pts[cur].y;
+    roadInfo.curY = curY;
+
+    let s = `<svg viewBox="0 0 ${RW} ${roadInfo.H}" xmlns="http://www.w3.org/2000/svg">
+      <defs><clipPath id="done"><rect x="-50" y="${curY}" width="${RW + 100}" height="${roadInfo.H - curY + 60}"/></clipPath>
+      <linearGradient id="roadg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff2bd6"/><stop offset="1" stop-color="#00f0ff"/></linearGradient></defs>
+      <path d="${d}" stroke="#2a3470" stroke-width="30" opacity=".6"/>
+      <path d="${d}" stroke="#080620" stroke-width="24"/>
+      <path d="${d}" stroke="#2a3470" stroke-width="2" stroke-dasharray="6 10" opacity=".8"/>
+      <g clip-path="url(#done)">
+        <path d="${d}" stroke="#00f0ff" stroke-width="30" opacity=".35" style="filter:drop-shadow(0 0 8px #00f0ff)"/>
+        <path d="${d}" stroke="#06061a" stroke-width="24"/>
+        <path d="${d}" stroke="#00f0ff" stroke-width="2.5" stroke-dasharray="10 22" class="road-flow"/>
+      </g>
+      <text x="180" y="${roadInfo.H - 8}" class="lbl" fill="#00f0ff" style="fill:#00f0ff">START</text>`;
+    for (let i = 1; i <= N; i++) {
+      const p = pts[i];
+      const kind = E.levelKind(i);
+      const locked = i > save.unlocked;
+      const cls = ['rn', kind === 'normal' ? '' : kind, save.cleared[i] ? 'done' : '', i === save.unlocked ? 'current' : '', locked ? 'locked' : ''].join(' ');
+      let shape;
+      if (kind === 'boss') {
+        shape = `<circle class="spin" r="40"/><circle class="ring" r="30"/><path d="M-12 -4v-9h5v4h4v-4h5v4h4v-4h5v9z" fill="currentColor" stroke="none" opacity=".9" transform="translate(-3,-6) scale(.9)"/>`;
+      } else if (kind === 'mini') {
+        const hex = [0, 1, 2, 3, 4, 5].map((k) => `${(Math.cos(k * Math.PI / 3 + Math.PI / 6) * 27).toFixed(1)},${(Math.sin(k * Math.PI / 3 + Math.PI / 6) * 27).toFixed(1)}`).join(' ');
+        shape = `<polygon class="ring" points="${hex}"/>`;
+      } else {
+        shape = `<circle class="ring" r="21"/>`;
+      }
+      const numY = kind === 'boss' ? 14 : 6;
+      const label = kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '';
+      const extra = i === save.unlocked
+        ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
+      s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
+        `<text class="num" y="${numY}">${i}</text>${label}</g>`;
+    }
+    $('road').innerHTML = s + '</svg>';
+  }
+  function scrollRoadToCurrent() {
+    const r = $('road');
+    if (!roadInfo || !r.clientWidth) return;
+    const scale = Math.min(r.clientWidth, 560) / RW;
+    r.scrollTop = Math.max(0, roadInfo.curY * scale - r.clientHeight * 0.6);
+  }
+  $('road').addEventListener('click', (e) => {
+    const g = e.target.closest('[data-lv]');
+    if (!g) return;
+    const L = parseInt(g.dataset.lv, 10);
+    if (L > save.unlocked) { M.sfx('deny'); toast('Beat level ' + (L - 1) + ' first'); return; }
+    startLevel(L);
+  });
+
+  // --- Skill tree ---
+  const BRANCH_COLOR = { Economy: '#ffd84d', Sprinter: '#00f0ff', Bulwark: '#ff2bd6', Phantom: '#a56bff', Medic: '#39ff88', Tactics: '#ff9a1f' };
+  const ICONS = {
+    coin: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
+    seed: '<circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/>',
+    surge: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+    hull: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
+    power: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+    plate: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8"/>',
+    unlock: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+    drive: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6"/>',
+    phase: '<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="2"/>',
+    phase_cd: '<circle cx="12" cy="13" r="7"/><path d="M12 9v4l3 2M9 3h6"/>',
+    heal: '<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/>',
+    field: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/>',
+  };
+  function iconFor(id) {
+    if (id === 'm_pow') return 'heal';
+    if (id.endsWith('_hull')) return 'hull';
+    if (id.endsWith('_pow')) return 'power';
+    if (id.endsWith('_plate')) return 'plate';
+    if (id.endsWith('_unlock')) return 'unlock';
+    if (id === 'm_field') return 'field';
+    return ICONS[id] ? id : 'power';
+  }
+  function depthOf(s, branch) {
+    if (!s.req) return 0;
+    const p = E.SKILL_BY_ID[s.req[0]];
+    return p.branch === branch ? depthOf(p, branch) + 1 : 0;
   }
   function renderTree() {
-    let html = '<div class="tree">';
-    E.BRANCHES.forEach((b) => {
-      html += `<div class="branch"><h3>${b.toUpperCase()}</h3><div class="nodes">`;
-      E.SKILLS.filter((s) => s.branch === b).forEach((s) => {
+    $('branch-pills').innerHTML = E.BRANCHES.map((b) =>
+      `<button class="pill-btn ${b === treeBranch ? 'active' : ''}" data-branch="${b}" style="--c:${BRANCH_COLOR[b]}">${b.toUpperCase()}</button>`).join('');
+    const list = E.SKILLS.filter((s) => s.branch === treeBranch);
+    if (!list.some((s) => s.id === treeSel)) treeSel = list[0].id;
+    const rows = {};
+    list.forEach((s) => { (rows[depthOf(s, treeBranch)] = rows[depthOf(s, treeBranch)] || []).push(s); });
+    const c = BRANCH_COLOR[treeBranch];
+    $('chain').style.setProperty('--c', c);
+    $('chain').innerHTML = Object.keys(rows).sort((a, b) => a - b).map((k) =>
+      `<div class="trow">${rows[k].map((s) => {
         const lvl = E.skillLevel(save.skills, s.id);
-        const cost = E.skillCost(save.skills, s.id);
-        const open = E.skillUnlocked(save.skills, s.id);
-        const afford = E.canBuySkill(save.skills, save.shards, s.id);
-        const cls = ['node', afford ? 'afford' : '', !open ? 'locked' : '', cost === null ? 'maxed' : ''].join(' ');
-        const reqTxt = !open ? `Requires ${E.SKILL_BY_ID[s.req[0]].name} Lv ${s.req[1]}` : '';
-        const pips = s.max === 1 ? (lvl ? 'Unlocked' : 'Locked') : `Lv ${lvl}/${s.max}`;
-        html += `<button class="${cls}" data-skill="${s.id}"><b>${s.name}</b><span>${s.desc}</span><div class="pips">${pips}</div>` +
-          `<div class="cost">${cost === null ? 'MAX' : (open ? 'Cost: ' + cost + ' shards' : reqTxt)}</div></button>`;
-      });
-      html += '</div></div>';
-    });
-    $('tree').innerHTML = html + '</div>';
+        const cls = ['tnode', !E.skillUnlocked(save.skills, s.id) ? 'locked' : '', E.canBuySkill(save.skills, save.shards, s.id) ? 'afford' : '',
+          lvl >= s.max ? 'maxed' : '', s.id === treeSel ? 'sel' : ''].join(' ');
+        return `<button class="${cls}" data-skill="${s.id}" style="--c:${c}"><span class="orb"><svg viewBox="0 0 24 24">${ICONS[iconFor(s.id)]}</svg></span>` +
+          `<span class="nm">${s.name}</span><span class="lv">${s.max === 1 ? (lvl ? 'Unlocked' : 'Locked') : lvl + '/' + s.max}</span></button>`;
+      }).join('')}</div>`).join('');
+    renderDetail();
   }
-
-  $('levels').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-lv]');
-    if (b && !b.disabled) startLevel(parseInt(b.dataset.lv, 10));
-  });
+  function renderDetail() {
+    const s = E.SKILL_BY_ID[treeSel];
+    const lvl = E.skillLevel(save.skills, s.id);
+    const cost = E.skillCost(save.skills, s.id);
+    const open = E.skillUnlocked(save.skills, s.id);
+    const afford = E.canBuySkill(save.skills, save.shards, s.id);
+    const c = BRANCH_COLOR[s.branch];
+    const d = $('detail');
+    d.style.setProperty('--c', c);
+    const reqTxt = !open ? `<p class="req">Needs ${E.SKILL_BY_ID[s.req[0]].name} level ${s.req[1]}</p>` : '';
+    let btn;
+    if (cost === null) btn = `<button class="buy" disabled><span>MAXED</span></button>`;
+    else if (!open) btn = `<button class="buy" disabled><span>LOCKED</span></button>`;
+    else btn = `<button class="buy" data-buy="${s.id}" ${afford ? '' : 'disabled'}><span>UPGRADE</span><span class="c"><i class="gem"></i>${cost}</span></button>`;
+    d.innerHTML = `<h4>${s.name}</h4><p>${s.desc}</p>${reqTxt}${btn}` +
+      `<div class="bar"><i style="width:${(lvl / s.max * 100).toFixed(0)}%"></i></div>`;
+  }
   $('tree').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-skill]');
-    if (!b) return;
-    const id = b.dataset.skill;
-    if (!E.canBuySkill(save.skills, save.shards, id)) { M.sfx('deny'); return; }
-    save.shards -= E.skillCost(save.skills, id);
-    save.skills[id] = E.skillLevel(save.skills, id) + 1;
-    persist();
-    M.sfx('coin');
-    renderMenu();
-    const nb = document.querySelector(`[data-skill="${id}"]`);
-    if (nb) nb.classList.add('flash');
-  });
-  $('tab-levels').onclick = () => setTab('levels');
-  $('tab-tree').onclick = () => setTab('tree');
-  $('btn-mute').onclick = () => {
-    M.setMuted(!M.muted);
-    $('btn-mute').textContent = M.muted ? 'Music: Off' : 'Music: On';
-  };
-  $('btn-reset').onclick = () => {
-    if (window.confirm('Erase all progress and skills?')) {
-      save = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
-      persist(); renderMenu();
+    const pb = e.target.closest('[data-branch]');
+    if (pb) { treeBranch = pb.dataset.branch; treeSel = ''; renderTree(); return; }
+    const buy = e.target.closest('[data-buy]');
+    if (buy) {
+      const id = buy.dataset.buy;
+      if (!E.canBuySkill(save.skills, save.shards, id)) { M.sfx('deny'); return; }
+      save.shards -= E.skillCost(save.skills, id);
+      save.skills[id] = E.skillLevel(save.skills, id) + 1;
+      persist(); M.sfx('coin');
+      $('shards').textContent = save.shards;
+      renderTree();
+      return;
     }
-  };
+    const n = e.target.closest('[data-skill]');
+    if (n) { treeSel = n.dataset.skill; renderTree(); }
+  });
+
   $('btn-play').onclick = () => {
     M.init();
-    goMenu('levels');
+    M.setMuted(settings.muted);
+    goMenu('road');
   };
   function goMenu(t) {
+    leaveBattleHistory();
     battle = null; paused = false;
     ['ov-ready', 'ov-pause', 'ov-result'].forEach((i) => $(i).classList.add('hidden'));
-    show('menu'); setTab(t || tab); renderMenu();
+    show('menu');
+    renderMenu();
+    setTab(t || tab);
     M.setMode('menu', 1);
   }
 
   // ---------- Battle ----------
   let battle = null, paused = false, ready = false, level = 1;
   let floaters = [], lastT = 0, bgCanvas = null, shake = 0;
+  let dispScale = 1, pixelRatio = 1, quality = 1, lw = E.W, lh = E.H;
   const canvas = $('game'), ctx = canvas.getContext('2d');
+
+  function fitCanvas() {
+    const port = isPortrait();
+    lw = port ? E.H : E.W;
+    lh = port ? E.W : E.H;
+    const stage = $('stage');
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pad = 6;
+    dispScale = Math.max(0.1, Math.min((rect.width - pad) / lw, (rect.height - pad) / lh));
+    canvas.style.width = Math.floor(lw * dispScale) + 'px';
+    canvas.style.height = Math.floor(lh * dispScale) + 'px';
+    pixelRatio = quality ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const cw = Math.round(lw * dispScale * pixelRatio), ch = Math.round(lh * dispScale * pixelRatio);
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fitCanvas).observe($('stage'));
+  window.addEventListener('orientationchange', () => setTimeout(fitCanvas, 200));
 
   function effText(key) {
     const u = E.UNITS[key];
-    const bits = [];
-    if (u.res) bits.push(`Resists ${DT_LABEL[u.res]}`);
-    if (u.weak) bits.push(`Weak to ${DT_LABEL[u.weak]}`);
-    if (!bits.length) bits.push(`Heals allies`);
-    return bits.join(' · ');
+    return { res: u.res ? 'Res ' + DT_LABEL[u.res] : 'Heals allies', weak: u.weak ? 'Weak ' + DT_LABEL[u.weak] : '' };
   }
 
   function startLevel(L) {
@@ -140,7 +369,6 @@
     const kind = E.levelKind(L);
     battle = E.newBattle(L, save.skills);
     paused = false; ready = true; floaters = []; shake = 0;
-    bgCanvas = makeBackground(kind);
     show('battle');
     $('hud-level').textContent = 'LEVEL ' + L;
     const badge = $('hud-kind');
@@ -151,29 +379,32 @@
     buildUnitBar();
     $('btn-phase').classList.toggle('hidden', battle.stats.phaseDur <= 0);
     $('coin-rate').textContent = '+' + battle.stats.coinRate.toFixed(2) + '/s';
+    bgCanvas = makeBackground(kind);
+    fitCanvas();
     showReady();
-    M.setMode('menu', 1); // calm until the player presses start
+    M.setMode('menu', 1);
     lastT = performance.now();
+    if (!history.state || !history.state.b) { try { history.pushState({ b: 1 }, ''); } catch (e) { /* file:// etc. */ } }
   }
 
   function showReady() {
     const lv = battle.lv;
     const counts = E.levelSummary(level);
-    const chips = TOWER_ORDER.filter((t) => counts[t]).map((t) => `<span class="chip" style="--c:${E.TOWERS[t].color}">${counts[t]}× ${E.TOWERS[t].name}</span>`).join('');
+    const chips = TOWER_ORDER.filter((t) => counts[t]).map((t) => `<span class="chip" style="--c:${E.TOWERS[t].color}">${counts[t]} ${E.TOWERS[t].name}</span>`).join('');
     const rec = E.recommendedUnit(level, battle.stats);
     const ru = E.UNITS[rec];
-    const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS LEVEL' : 'LEVEL';
-    const bossTxt = lv.kind === 'boss' ? 'The castle fires a pulse at units near it. Two Guardians hit anything.'
-      : lv.kind === 'mini' ? 'The castle fires a pulse at units near it. A Guardian hits anything.' : '';
+    const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS' : 'LEVEL';
+    const bossTxt = lv.kind === 'boss' ? 'The castle pulses at units near it. Two Guardians hit anything.'
+      : lv.kind === 'mini' ? 'The castle pulses at units near it. A Guardian hits anything.' : '';
     $('ov-ready').innerHTML = `<h2>${kindTxt} ${level}</h2>
       <div class="chips">${chips}</div>
-      <p>Castle health <b>${lv.castle.max}</b> · Time limit <b>${lv.limit}s</b></p>
+      <p>Castle health <b>${lv.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
-      <p>Tip: <b style="color:${ru.color}">${ru.name}</b>s take the least damage here. Towers shoot one unit at a time, so big groups get through. Save coins, then send a wave!</p>
+      <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Towers shoot one unit at a time, so save coins and send a big wave.</p>
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
     $('btn-start').onclick = beginBattle;
-    $('btn-back').onclick = () => goMenu();
+    $('btn-back').onclick = () => goMenu('road');
   }
   function beginBattle() {
     ready = false;
@@ -182,16 +413,24 @@
     lastT = performance.now();
   }
 
+  const UNIT_SVG = {
+    sprinter: '<path d="M21 12L5 19l4-7-4-7z"/>',
+    bulwark: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
+    phantom: '<path d="M12 3l9 9-9 9-9-9z"/>',
+    medic: '<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7M12 8.5v7"/>',
+  };
   function buildUnitBar() {
     $('unit-bar').innerHTML = E.UNIT_ORDER.filter((k) => battle.stats.unit[k].unlocked).map((k) => {
       const u = E.UNITS[k];
-      return `<button class="unit-btn" data-unit="${k}" style="--c:${u.color}"><b>${u.name}</b><span class="price">${u.cost}c</span>` +
-        `<span class="meta">${u.desc}<br>${effText(k)}</span><span class="key">[${u.key}]</span></button>`;
+      const t = effText(k);
+      return `<button class="unit-btn" data-unit="${k}" style="--c:${u.color}"><span class="top"><svg viewBox="0 0 24 24">${UNIT_SVG[k]}</svg>` +
+        `<span class="price"><span class="coin"></span>${u.cost}</span></span><b>${u.name}</b>` +
+        `<span class="meta">${t.res}</span><span class="meta weak">${t.weak || '&nbsp;'}</span><span class="key">[${u.key}]</span></button>`;
     }).join('');
   }
   $('unit-bar').addEventListener('pointerdown', (e) => {
     const b = e.target.closest('[data-unit]');
-    if (b) trySpawn(b.dataset.unit);
+    if (b) { e.preventDefault(); trySpawn(b.dataset.unit); }
   });
   function trySpawn(key) {
     if (!battle || ready || paused || battle.status !== 'run') return;
@@ -201,10 +440,10 @@
     if (!battle || ready || paused) return;
     E.usePhase(battle);
   }
-  $('btn-phase').onclick = tryPhase;
+  $('btn-phase').addEventListener('pointerdown', (e) => { e.preventDefault(); tryPhase(); });
   $('btn-pause').onclick = () => setPaused(true);
   $('btn-resume').onclick = () => setPaused(false);
-  $('btn-quit1').onclick = () => goMenu();
+  $('btn-quit1').onclick = () => goMenu('road');
   function setPaused(p) {
     if (!battle || ready || battle.status !== 'run') return;
     paused = p;
@@ -212,18 +451,38 @@
     lastT = performance.now();
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
+  window.addEventListener('blur', () => setPaused(true));
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('keydown', (e) => {
-    if (!$('screen-battle').classList.contains('active')) return;
+    if (!$('screen-battle').classList.contains('active') || !battle) return;
     if (e.key === ' ') { e.preventDefault(); tryPhase(); return; }
     if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { setPaused(!paused); return; }
     const k = E.UNIT_ORDER.find((x) => E.UNITS[x].key === e.key);
     if (k && battle.stats.unit[k].unlocked) trySpawn(k);
   });
 
+  // Android back button: pause during a level, go back to the road otherwise.
+  let ignorePop = false;
+  window.addEventListener('popstate', () => {
+    if (ignorePop) { ignorePop = false; return; }
+    if (!$('screen-battle').classList.contains('active')) return;
+    if (battle && !ready && !paused && battle.status === 'run') {
+      setPaused(true);
+      try { history.pushState({ b: 1 }, ''); } catch (e) { /* ignore */ }
+    } else {
+      battle = null; goMenuNoHistory();
+    }
+  });
+  function goMenuNoHistory() { ignorePop = false; const s = history.state; history.replaceState(s, ''); goMenu('road'); }
+  function leaveBattleHistory() {
+    if (history.state && history.state.b) { ignorePop = true; try { history.back(); } catch (e) { ignorePop = false; } }
+  }
+
   function finish() {
+    if (!battle) return;
     const win = battle.status === 'win';
     const first = win && !save.cleared[level];
-    const reward = win ? E.shardReward(level, first) : E.shardReward(level, false);
+    const reward = E.shardReward(level, first);
     save.shards += reward;
     if (win) {
       save.cleared[level] = true;
@@ -235,14 +494,14 @@
     const next = win ? `<button id="btn-next" class="btn">Next level</button>` : '';
     $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : 'TIME UP'}</h2>
       <p>${win ? 'Level ' + level + ' cleared!' : 'The castle held out. Upgrade your units or try a different mix.'}</p>
-      <p style="color:#ffd84d">+${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (consolation)' : ''} · Total ${save.shards}</p>
+      <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (consolation)' : ''} &middot; total ${save.shards}</p>
       <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
-      <button id="btn-skills" class="btn magenta">Skill Tree</button><button id="btn-levels" class="btn ghost">Levels</button></div>`;
+      <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
     $('ov-result').classList.remove('hidden');
     if (win) $('btn-next').onclick = () => startLevel(level + 1);
     $('btn-retry').onclick = () => startLevel(level);
     $('btn-skills').onclick = () => goMenu('tree');
-    $('btn-levels').onclick = () => goMenu('levels');
+    $('btn-levels').onclick = () => goMenu('road');
   }
 
   // ---------- Rendering ----------
@@ -252,22 +511,29 @@
     boss: ['255,51,85', '165,107,255'],
   };
   function makeBackground(kind) {
+    const w = isPortrait() ? E.H : E.W, h = isPortrait() ? E.W : E.H;
     const c = document.createElement('canvas');
-    c.width = E.W; c.height = E.H;
+    c.width = w; c.height = h;
     const g = c.getContext('2d');
     const [a, b] = PAL[kind];
-    g.fillStyle = '#05010f'; g.fillRect(0, 0, E.W, E.H);
-    const grd = g.createRadialGradient(E.W / 2, E.H / 2, 50, E.W / 2, E.H / 2, 620);
+    g.fillStyle = '#05010f'; g.fillRect(0, 0, w, h);
+    const grd = g.createRadialGradient(w / 2, h / 2, 50, w / 2, h / 2, Math.max(w, h) * 0.7);
     grd.addColorStop(0, `rgba(${b},0.10)`); grd.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grd; g.fillRect(0, 0, E.W, E.H);
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
     g.lineWidth = 1;
-    for (let x = 0; x <= E.W; x += 40) { g.strokeStyle = `rgba(${a},${x % 200 === 0 ? 0.22 : 0.09})`; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, E.H); g.stroke(); }
-    for (let y = 0; y <= E.H; y += 40) { g.strokeStyle = `rgba(${a},${y % 200 === 0 ? 0.22 : 0.09})`; g.beginPath(); g.moveTo(0, y); g.lineTo(E.W, y); g.stroke(); }
+    for (let x = 0; x <= w; x += 40) { g.strokeStyle = `rgba(${a},${x % 200 === 0 ? 0.22 : 0.09})`; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    for (let y = 0; y <= h; y += 40) { g.strokeStyle = `rgba(${a},${y % 200 === 0 ? 0.22 : 0.09})`; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
     return c;
   }
 
-  function glow(color, blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+  function glow(color, blur) { if (quality) { ctx.shadowColor = color; ctx.shadowBlur = blur; } }
   function noGlow() { ctx.shadowBlur = 0; }
+  function hexA(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  // sprites are drawn a little bigger when the screen is small
+  function spriteScale() { return Math.max(1, Math.min(1.7, 0.85 / dispScale)); }
 
   function drawPath(lv, time) {
     const pts = lv.path.pts;
@@ -276,22 +542,22 @@
     ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     glow(`rgb(${a})`, 14);
-    ctx.strokeStyle = `rgba(${a},0.85)`; ctx.lineWidth = 34; ctx.stroke();
+    ctx.strokeStyle = `rgba(${a},0.85)`; ctx.lineWidth = 36; ctx.stroke();
     noGlow();
-    ctx.strokeStyle = '#080620'; ctx.lineWidth = 30; ctx.stroke();
+    ctx.strokeStyle = '#080620'; ctx.lineWidth = 31; ctx.stroke();
     ctx.setLineDash([10, 18]); ctx.lineDashOffset = -time * 40;
     ctx.strokeStyle = `rgba(${a},0.5)`; ctx.lineWidth = 2; ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  function drawTower(t, time) {
+  function drawTower(t, time, sc) {
     const col = E.TOWERS[t.type].color;
     ctx.save();
     ctx.translate(t.x, t.y);
-    // range
-    ctx.beginPath(); ctx.arc(0, 0, t.range, 0, 6.2832);
+    ctx.beginPath(); ctx.arc(0, 0, t.range, 0, TAU);
     ctx.fillStyle = hexA(col, 0.04); ctx.fill();
-    ctx.strokeStyle = hexA(col, 0.18); ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = hexA(col, 0.2); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.scale(sc, sc);
     glow(col, t.flash > 0 ? 28 : 12);
     ctx.strokeStyle = col; ctx.fillStyle = t.flash > 0 ? hexA(col, 0.7) : hexA(col, 0.18); ctx.lineWidth = 2.5;
     if (t.type === 'cannon') {
@@ -302,39 +568,36 @@
       ctx.rotate(t.angle);
       ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-10, 10); ctx.lineTo(-10, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (t.type === 'pulse') {
-      ctx.beginPath(); ctx.arc(0, 0, 11, 0, 6.2832); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, 5 + 2 * Math.sin(time * 4), 0, 6.2832); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 11, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 5 + 2 * Math.sin(time * 4), 0, TAU); ctx.stroke();
     } else {
       ctx.beginPath();
       for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3 + time * 0.5; ctx.lineTo(Math.cos(an) * 18, Math.sin(an) * 18); }
       ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, 6, 0, 6.2832); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.stroke();
     }
     ctx.restore(); noGlow();
   }
 
-  function hexA(hex, a) {
-    const n = parseInt(hex.slice(1), 16);
-    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
-  }
-
-  function drawUnit(u, s) {
+  function drawUnit(u, s, sc) {
     const nxt = E.posAt(s.lv.path, u.s + 3);
     const ang = Math.atan2(nxt.y - u.y, nxt.x - u.x);
     ctx.save(); ctx.translate(u.x, u.y);
     const col = u.hitT > 0 ? '#ffffff' : u.color;
     if (u.heal > 0) {
-      ctx.beginPath(); ctx.arc(0, 0, u.healRange, 0, 6.2832); ctx.strokeStyle = hexA('#39ff88', 0.12); ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, u.healRange, 0, TAU); ctx.strokeStyle = hexA('#39ff88', 0.15); ctx.lineWidth = 1.5; ctx.stroke();
     }
+    ctx.scale(sc, sc);
     glow(col, 12); ctx.strokeStyle = col; ctx.fillStyle = hexA(u.color, 0.35); ctx.lineWidth = 2;
     ctx.beginPath();
     if (u.key === 'sprinter') { ctx.rotate(ang); ctx.moveTo(u.r, 0); ctx.lineTo(-u.r, u.r * 0.8); ctx.lineTo(-u.r * 0.5, 0); ctx.lineTo(-u.r, -u.r * 0.8); ctx.closePath(); }
     else if (u.key === 'bulwark') { ctx.rect(-u.r, -u.r, u.r * 2, u.r * 2); }
     else if (u.key === 'phantom') { ctx.moveTo(u.r, 0); ctx.lineTo(0, u.r); ctx.lineTo(-u.r, 0); ctx.lineTo(0, -u.r); ctx.closePath(); }
-    else { ctx.arc(0, 0, u.r, 0, 6.2832); }
+    else { ctx.arc(0, 0, u.r, 0, TAU); }
     ctx.fill(); ctx.stroke();
+    if (u.key === 'sprinter') ctx.rotate(-ang);
     if (u.key === 'medic') { ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.stroke(); }
-    if (s.phaseT > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 5, 0, 6.2832); ctx.strokeStyle = '#39ff88'; ctx.stroke(); }
+    if (s.phaseT > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 5, 0, TAU); ctx.strokeStyle = '#39ff88'; ctx.stroke(); }
     noGlow();
     if (u.hp < u.max) {
       ctx.fillStyle = '#220'; ctx.fillRect(-10, -u.r - 8, 20, 3);
@@ -343,10 +606,14 @@
     ctx.restore();
   }
 
-  function drawCastle(s, time) {
+  function drawCastle(s) {
     const c = s.castle, lv = s.lv;
     const col = c.flash > 0 ? '#ffffff' : '#ff3355';
-    ctx.save(); ctx.translate(c.x + (shake > 0 ? (Math.random() - 0.5) * 6 : 0), c.y);
+    ctx.save(); ctx.translate(c.x, c.y);
+    if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0); // draw the castle upright
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * 6, 0);
+    const k = 1.1;
+    ctx.scale(k, k);
     glow(col, 22); ctx.strokeStyle = col; ctx.fillStyle = hexA('#ff3355', 0.18); ctx.lineWidth = 3;
     ctx.beginPath();
     const r = 30;
@@ -355,47 +622,49 @@
     ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.arc(0, 8, 10, Math.PI, 0); ctx.lineTo(10, r); ctx.lineTo(-10, r); ctx.closePath(); ctx.stroke();
     noGlow();
-    // hp ring
-    ctx.beginPath(); ctx.arc(0, 0, 44, -Math.PI / 2, -Math.PI / 2 + 6.2832 * (c.hp / c.max));
+    ctx.beginPath(); ctx.arc(0, 0, 44, -Math.PI / 2, -Math.PI / 2 + TAU * (c.hp / c.max));
     ctx.strokeStyle = '#ff2bd6'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
     if (lv.castle.pulse) {
       const p = 1 - Math.max(0, c.pulseCd) / lv.castle.pulse.every;
-      ctx.beginPath(); ctx.arc(0, 0, lv.castle.pulse.radius * p, 0, 6.2832); ctx.strokeStyle = hexA('#ff3355', 0.25); ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(c.x, c.y, lv.castle.pulse.radius * p, 0, TAU); ctx.strokeStyle = hexA('#ff3355', 0.25); ctx.lineWidth = 1.5; ctx.stroke();
     }
-    ctx.restore();
   }
 
   function drawFx(s) {
     for (const f of s.fx) {
       const k = f.t / f.life;
       if (f.k === 'beam') {
-        glow(f.color, 12); ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = f.w;
+        glow(f.color, 12); ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = f.w + 1;
         ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke(); noGlow();
       } else if (f.k === 'ring') {
         const r = f.r0 + (f.r1 - f.r0) * k;
-        glow(f.color, 10); ctx.strokeStyle = hexA(f.color, 0.8 * (1 - k)); ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, 6.2832); ctx.stroke(); noGlow();
+        glow(f.color, 10); ctx.strokeStyle = hexA(f.color, 0.8 * (1 - k)); ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.stroke(); noGlow();
       } else if (f.k === 'burst') {
-        ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = 2; glow(f.color, 8);
+        ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = 2.5; glow(f.color, 8);
         for (let i = 0; i < 8; i++) {
-          const an = i * Math.PI / 4 + (f.x % 7), d = 4 + 20 * k;
+          const an = i * Math.PI / 4 + (f.x % 7), d = 4 + 22 * k;
           ctx.beginPath(); ctx.moveTo(f.x + Math.cos(an) * d, f.y + Math.sin(an) * d);
-          ctx.lineTo(f.x + Math.cos(an) * (d + 5), f.y + Math.sin(an) * (d + 5)); ctx.stroke();
+          ctx.lineTo(f.x + Math.cos(an) * (d + 6), f.y + Math.sin(an) * (d + 6)); ctx.stroke();
         }
         noGlow();
       }
     }
   }
 
+  // floating "+1" coin: drawn in screen space so the text is never mirrored
   function drawFloaters(dt) {
+    const port = isPortrait();
     for (const f of floaters) {
       f.t += dt;
-      const k = f.t / 1.0;
-      ctx.save(); ctx.translate(f.x, f.y - 40 * k); ctx.globalAlpha = 1 - k;
+      const k = f.t;
+      const sx = port ? f.y : f.x, sy = port ? f.x : f.y;
+      ctx.save(); ctx.translate(sx, sy - 50 * k); ctx.globalAlpha = Math.max(0, 1 - k);
       glow('#ffd84d', 10); ctx.strokeStyle = '#ffd84d'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, 0, 8, 0, 6.2832); ctx.stroke();
-      ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 4, 0, 6.2832); ctx.stroke();
-      noGlow(); ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('+' + f.n, 12, 4);
+      ctx.beginPath(); ctx.arc(0, 0, 9, 0, TAU); ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, TAU); ctx.stroke();
+      noGlow(); ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('+' + f.n, 14, 5);
       ctx.restore();
     }
     floaters = floaters.filter((f) => f.t < 1);
@@ -403,37 +672,42 @@
 
   function render(time, dt) {
     const s = battle;
+    const base = pixelRatio * dispScale;
+    ctx.setTransform(base, 0, 0, base, 0, 0);
     ctx.drawImage(bgCanvas, 0, 0);
     // scanline sweep
-    const sy = (time * 60) % (E.H + 100) - 50;
+    const sy = (time * 60) % (lh + 100) - 50;
     const sg = ctx.createLinearGradient(0, sy - 30, 0, sy);
     sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
-    ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, E.W, 30);
+    ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
 
+    drawFloaters(dt);
+    // world space: landscape as-is, portrait transposed (x,y)->(y,x) so the road runs top to bottom
+    if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
+    const sc = spriteScale();
     drawPath(s.lv, time);
-    // spawn gate
     const p0 = s.lv.path.pts[0];
     glow('#00f0ff', 16); ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(8, p0.y - 24); ctx.lineTo(8, p0.y + 24); ctx.stroke(); noGlow();
-    s.towers.forEach((t) => drawTower(t, time));
-    drawCastle(s, time);
-    s.units.forEach((u) => drawUnit(u, s));
+    s.towers.forEach((t) => drawTower(t, time, sc));
+    drawCastle(s);
+    s.units.forEach((u) => drawUnit(u, s, sc));
     drawFx(s);
-    drawFloaters(dt);
     if (s.phaseT > 0) {
-      ctx.strokeStyle = 'rgba(57,255,136,0.6)'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, E.W - 6, E.H - 6);
+      ctx.setTransform(base, 0, 0, base, 0, 0);
+      ctx.strokeStyle = 'rgba(57,255,136,0.6)'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, lw - 6, lh - 6);
     }
   }
 
   // ---------- Main loop ----------
-  let hitSfxT = 0, killSfxT = 0, clock = 0;
+  let hitSfxT = 0, killSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
   function processEvents(s) {
     const now = performance.now();
     for (const ev of s.events) {
       switch (ev.type) {
         case 'coin':
           M.sfx('coin');
-          floaters.push({ x: 40 + Math.random() * 20, y: s.lv.path.pts[0].y - 20, t: 0, n: ev.n });
+          floaters.push({ x: 30 + Math.random() * 40, y: s.lv.path.pts[0].y - 24, t: 0, n: ev.n });
           $('hud-coins').classList.remove('pop'); void $('hud-coins').offsetWidth; $('hud-coins').classList.add('pop');
           break;
         case 'spawn': M.sfx('spawn'); break;
@@ -447,6 +721,7 @@
     s.events.length = 0;
   }
 
+  let lastHud = '';
   function updateHud() {
     const s = battle;
     const left = Math.max(0, Math.ceil(s.limit - s.t));
@@ -456,28 +731,39 @@
     $('hud-hp').style.width = (pct * 100).toFixed(1) + '%';
     $('hud-hp-text').textContent = Math.ceil(s.castle.hp) + ' / ' + s.castle.max;
     $('coins').textContent = s.coins;
-    document.querySelectorAll('.unit-btn').forEach((b) => {
-      b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost);
-    });
+    const key = s.coins + '|' + Object.keys(s.stats.unit).length;
+    if (key !== lastHud) {
+      lastHud = key;
+      document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost));
+    }
     const pb = $('btn-phase');
     if (s.stats.phaseDur > 0) {
       const frac = s.phaseCdT / s.stats.phaseCd;
       pb.querySelector('.fill').style.width = ((1 - frac) * 100) + '%';
       pb.classList.toggle('ready', s.phaseCdT <= 0);
-      pb.querySelector('.lbl').textContent = s.phaseT > 0 ? 'ACTIVE!' : (s.phaseCdT > 0 ? 'PHASE ' + Math.ceil(s.phaseCdT) + 's' : 'PHASE [Space]');
+      pb.querySelector('.lbl').textContent = s.phaseT > 0 ? 'ACTIVE!' : (s.phaseCdT > 0 ? 'PHASE ' + Math.ceil(s.phaseCdT) + 's' : 'PHASE');
     }
+  }
+
+  // Drop glow effects and resolution if the device cannot keep up.
+  function adaptQuality(rawDt) {
+    if (!quality) return;
+    if (rawDt > 0.034) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
+    if (slowFrames > 90) { quality = 0; slowFrames = 0; fitCanvas(); }
   }
 
   function frame(now) {
     requestAnimationFrame(frame);
     if (!battle || !$('screen-battle').classList.contains('active')) return;
-    const dt = Math.min(0.05, (now - lastT) / 1000);
+    const raw = (now - lastT) / 1000;
+    const dt = Math.min(0.05, raw);
     lastT = now;
     clock += dt;
     if (!ready && !paused && battle.status === 'run') {
       E.step(battle, dt);
       processEvents(battle);
       if (shake > 0) shake -= dt;
+      adaptQuality(raw);
       if (battle.status !== 'run') setTimeout(finish, 600);
     }
     render(clock, paused || ready ? 0 : dt);
@@ -485,6 +771,13 @@
   }
   requestAnimationFrame(frame);
 
+  // ---------- Boot ----------
+  M.muted = settings.muted;
+  applyOrientation();
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
+  }
+
   // For testing / debugging from the console.
-  window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel };
+  window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
 })();
