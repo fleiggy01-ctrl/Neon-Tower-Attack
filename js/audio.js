@@ -225,5 +225,13 @@
     },
   };
 
+  // Audio is optional: a failure in any call must never break the game.
+  ['init', 'setMode', 'sfx', 'setMuted', 'schedule'].forEach((name) => {
+    const fn = Music[name];
+    Music[name] = function () {
+      try { return fn.apply(Music, arguments); } catch (e) { if (!Music.warned) { Music.warned = true; console.warn('Audio disabled:', e); } return undefined; }
+    };
+  });
+
   root.Music = Music;
 })(typeof window !== 'undefined' ? window : globalThis);

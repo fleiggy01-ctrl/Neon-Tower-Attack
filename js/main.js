@@ -154,6 +154,7 @@
   }
   function renderMenu(resetScroll) {
     $('shards').textContent = save.shards;
+    $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
     renderRoad();
     renderTree();
     if (resetScroll) scrollRoadToCurrent();
@@ -313,6 +314,7 @@
       save.skills[id] = E.skillLevel(save.skills, id) + 1;
       persist(); M.sfx('coin');
       $('shards').textContent = save.shards;
+      $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id)));
       renderTree();
       return;
     }
@@ -321,9 +323,9 @@
   });
 
   $('btn-play').onclick = () => {
-    M.init();
-    M.setMuted(settings.muted);
-    goMenu('road');
+    // Audio problems must never block starting the game.
+    try { M.init(); M.setMuted(settings.muted); } catch (e) { console.warn('Audio unavailable', e); }
+    try { goMenu('road'); } catch (e) { console.error(e); toast('Could not open menu: ' + e.message); show('menu'); }
   };
   function goMenu(t) {
     leaveBattleHistory();
@@ -332,7 +334,7 @@
     show('menu');
     renderMenu();
     setTab(t || tab);
-    M.setMode('menu', 1);
+    try { M.setMode('menu', 1); } catch (e) { console.warn('Audio unavailable', e); }
   }
 
   // ---------- Battle ----------
@@ -400,6 +402,7 @@
       <div class="chips">${chips}</div>
       <p>Castle health <b>${lv.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
+      ${level === 1 ? '<p style="color:#ffd84d">How to play: coins arrive every 2 seconds. Tap a unit button at the bottom to send it. Reach the castle to damage it.</p>' : ''}
       <p>Best unit here: <b style="color:${ru.color}">${ru.name}</b>. Towers shoot one unit at a time, so save coins and send a big wave.</p>
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
@@ -736,6 +739,8 @@
       lastHud = key;
       document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost));
     }
+    const nudge = level === 1 && !s.units.length && s.t < 25;
+    document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('hint', nudge && s.coins >= E.UNITS[b.dataset.unit].cost));
     const pb = $('btn-phase');
     if (s.stats.phaseDur > 0) {
       const frac = s.phaseCdT / s.stats.phaseCd;
@@ -774,9 +779,11 @@
   // ---------- Boot ----------
   M.muted = settings.muted;
   applyOrientation();
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
-  }
+  try {
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
+    }
+  } catch (e) { /* offline support is optional */ }
 
   // For testing / debugging from the console.
   window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
