@@ -366,7 +366,7 @@
   }
 
   function step(s, dt) {
-    if (s.status !== 'run') return;
+    if (s.status !== 'run' || !(dt > 0)) return;
     s.t += dt;
     if (s.phaseT > 0) s.phaseT = Math.max(0, s.phaseT - dt);
     if (s.phaseCdT > 0) s.phaseCdT = Math.max(0, s.phaseCdT - dt);

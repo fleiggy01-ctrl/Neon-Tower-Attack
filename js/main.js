@@ -672,7 +672,7 @@
     ctx.strokeStyle = '#ff2bd6'; ctx.lineWidth = 3; ctx.stroke();
     ctx.restore();
     if (lv.castle.pulse) {
-      const p = 1 - Math.max(0, c.pulseCd) / lv.castle.pulse.every;
+      const p = Math.min(1, Math.max(0, 1 - c.pulseCd / lv.castle.pulse.every));
       ctx.beginPath(); ctx.arc(c.x, c.y, lv.castle.pulse.radius * p, 0, TAU); ctx.strokeStyle = hexA('#ff3355', 0.25); ctx.lineWidth = 1.5; ctx.stroke();
     }
   }
@@ -684,7 +684,7 @@
         glow(f.color, 12); ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = f.w + 1;
         ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke(); noGlow();
       } else if (f.k === 'ring') {
-        const r = f.r0 + (f.r1 - f.r0) * k;
+        const r = Math.max(0, f.r0 + (f.r1 - f.r0) * k);
         glow(f.color, 10); ctx.strokeStyle = hexA(f.color, 0.8 * (1 - k)); ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.stroke(); noGlow();
       } else if (f.k === 'burst') {
@@ -786,7 +786,8 @@
     requestAnimationFrame(frame);
     if (!battle || !$('screen-battle').classList.contains('active')) return;
     const raw = (now - lastT) / 1000;
-    const dt = Math.min(0.05, raw);
+    // rAF timestamps can be slightly older than performance.now() values set in event handlers, so never allow negative time
+    const dt = Math.max(0, Math.min(0.05, raw));
     lastT = now;
     clock += dt;
     if (!ready && !paused && battle.status === 'run') {
