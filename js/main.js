@@ -332,14 +332,14 @@
   function sceneryFor(w, top, bot) {
     const c = WORLD_PAL[w][0], c2 = WORLD_PAL[w][1], h = bot - top;
     const n = Math.max(8, Math.round(h / 52));
-    let o = `<rect x="-60" y="${top}" width="${RW + 120}" height="${h}" fill="rgb(${c})" opacity=".05" stroke="none"/>`;
+    let o = `<rect x="-60" y="${top}" width="${RW + 120}" height="${h}" fill="rgb(${c})" opacity=".09" stroke="none"/>`;
     for (let i = 0; i < n; i++) {
       const side = i % 2 ? 1 : -1;
       const x = side < 0 ? 10 + rnd(w, i) * 70 : RW - 10 - rnd(w, i + 50) * 70;
       const y = top + 20 + (i + rnd(w, i + 90) * 0.7) * (h - 40) / n;
       const r = 6 + rnd(w, i + 20) * 16;
       const col = i % 3 ? c : c2;
-      const st = `stroke="rgb(${col})" opacity=".3" fill="none" stroke-width="1.4"`;
+      const st = `stroke="rgb(${col})" opacity=".55" fill="none" stroke-width="1.8"`;
       switch (w) {
         case 0: // docks: waves and crates
           o += i % 3 === 0 ? `<rect x="${x - r / 2}" y="${y - r / 2}" width="${r}" height="${r}" ${st}/><path d="M${x - r / 2} ${y}h${r}M${x} ${y - r / 2}v${r}" ${st}/>`
@@ -391,7 +391,7 @@
       const rgb = WORLD_PAL[w][0];
       stops.push(`<stop offset="${Math.max(0, (top + 20) / roadInfo.H).toFixed(4)}" stop-color="rgb(${rgb})"/><stop offset="${Math.min(1, (bot - 20) / roadInfo.H).toFixed(4)}" stop-color="rgb(${rgb})"/>`);
       scenery += sceneryFor(w, Math.max(0, top), bot);
-      if (w > 0) scenery += `<path d="M-40 ${bot} H${RW + 40}" stroke="rgb(${rgb})" stroke-width="1" stroke-dasharray="3 7" opacity=".45"/>`;
+      if (w > 0) scenery += `<path d="M-40 ${bot} H${RW + 40}" stroke="rgb(${rgb})" stroke-width="1.5" stroke-dasharray="3 7" opacity=".7"/>`;
     }
     const wlast = worlds - 1;
     const fog = fogged ? `
@@ -405,7 +405,7 @@
       <defs><clipPath id="done"><rect x="-50" y="${curY}" width="${RW + 100}" height="${roadInfo.H - curY + 60}"/></clipPath>
       <linearGradient id="roadg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${roadInfo.H}">${stops.join('')}</linearGradient></defs>
       ${scenery}
-      <path d="${d}" stroke="url(#roadg)" stroke-width="30" opacity=".28"/>
+      <path d="${d}" stroke="url(#roadg)" stroke-width="30" opacity=".45"/>
       <path d="${d}" stroke="#080620" stroke-width="24"/>
       <path d="${d}" stroke="url(#roadg)" stroke-width="2" stroke-dasharray="6 10" opacity=".6"/>
       <g clip-path="url(#done)">
