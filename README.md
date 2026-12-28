@@ -2,6 +2,9 @@
 
 A reverse tower-defence game in a Tron/neon style. Send units down a lane of towers and destroy the castle.
 
+## Performance
+The battlefield draws its fixed parts (grid, roads, tower ranges) once per level into a screen-sized image, and units and towers are pre-rendered glowing sprites, so a frame copies images instead of redrawing canvas shadows. If the average frame takes longer than 30 ms the game drops glow and high-resolution drawing; above 40 ms it also drops trails, the scanline and healing circles. In headless Chrome with software rendering, level 97 with 80 units went from 17 fps to 41 fps.
+
 ## World maps
 Each of the ten worlds has its own scenery behind the level road (docks, circuit gardens, canyon, reef, foundry, desert, peaks, bazaar, rail, citadel) and its own road colour. Only the world you are in is shown. The next world stays hidden in fog, labelled "WORLD N · ???", until you beat the boss of the current one.
 
