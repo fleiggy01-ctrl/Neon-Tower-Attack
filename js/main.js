@@ -1118,7 +1118,7 @@
         glow(tcol, 8);
         [5, 11, 17, 24, 32, 41].forEach((d, i) => {
           const q = behind(d + (u.id % 3) * 2);
-          const jx = Math.sin(time * 9 + i * 2 + u.id) * 3, jy = Math.cos(time * 8 + i * 3 + u.id) * 3;
+          const jx = Math.sin(clock * 9 + i * 2 + u.id) * 3, jy = Math.cos(clock * 8 + i * 3 + u.id) * 3;
           ctx.fillStyle = hexA(i % 2 ? '#ffffff' : tcol, 0.95 - i * 0.14);
           ctx.beginPath(); ctx.arc(q.x + jx, q.y + jy, 3.4 - i * 0.4, 0, TAU); ctx.fill();
         });
