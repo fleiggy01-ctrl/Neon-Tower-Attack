@@ -75,6 +75,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .rn .pulse { fill: none; stroke: currentColor; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: ping 1.6s ease-out infinite; }
 .rn .spin { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 4 6; transform-box: fill-box; transform-origin: center; animation: spin 12s linear infinite; }
 .rn .marker { fill: var(--cyan); stroke: none; filter: drop-shadow(0 0 6px var(--cyan)); animation: bob 1s ease-in-out infinite; }
+.fog .fb1 { animation: fogdrift 14s ease-in-out infinite alternate; }
+.fog .fb2 { animation: fogdrift 18s ease-in-out infinite alternate-reverse; }
+@keyframes fogdrift { from { transform: translateX(-26px); } to { transform: translateX(26px); } }
 .road-flow { animation: flow 1.2s linear infinite; }
 @keyframes ping { from { transform: scale(1); opacity: 0.9; } to { transform: scale(1.9); opacity: 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }

@@ -2,6 +2,9 @@
 
 A reverse tower-defence game in a Tron/neon style. Send units down a lane of towers and destroy the castle.
 
+## World maps
+Each of the ten worlds has its own scenery behind the level road (docks, circuit gardens, canyon, reef, foundry, desert, peaks, bazaar, rail, citadel) and its own road colour. Only the world you are in is shown. The next world stays hidden in fog, labelled "WORLD N · ???", until you beat the boss of the current one.
+
 ## Forked roads
 Twenty-four normal levels from 13 on (13, 16, 19, 22, 28, 31, ...) have two roads to the castle, each with about half the towers and a different main tower type. Pick Road A, Road B or Both in the ready screen (key `L`); each unit takes the lane chosen when it spawns. The solver tries all on A, all on B, alternating, and a plan where each unit takes the road whose towers it resists. The hint shows the recommended road plan.
 
