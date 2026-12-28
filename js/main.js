@@ -1173,12 +1173,22 @@
       const tcol = unitColor(u);
       const behind = (d) => { const q = E.posAt(lanePath, Math.max(0, u.s - d)); return { x: q.x - Math.sin(ang) * off, y: q.y + Math.cos(ang) * off }; };
       if (trail === 'comet') {
-        const q = behind(22);
+        const q = behind(60);
         const grad = ctx.createLinearGradient(u.x, u.y, q.x, q.y);
-        grad.addColorStop(0, hexA(tcol, 0.7)); grad.addColorStop(1, hexA(tcol, 0));
-        ctx.strokeStyle = grad; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off); ctx.lineTo(q.x, q.y); ctx.stroke();
+        grad.addColorStop(0, hexA(tcol, 0.95)); grad.addColorStop(1, hexA(tcol, 0));
+        glow(tcol, 14);
+        ctx.strokeStyle = grad; ctx.lineWidth = 6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off); ctx.lineTo(q.x, q.y); ctx.stroke();
+        ctx.lineCap = 'butt'; noGlow();
       } else {
-        [6, 12, 18].forEach((d, i) => { const q = behind(d + (u.id % 3)); ctx.fillStyle = hexA(tcol, 0.55 - i * 0.18); ctx.beginPath(); ctx.arc(q.x, q.y, 2.2 - i * 0.4, 0, TAU); ctx.fill(); });
+        glow(tcol, 8);
+        [5, 11, 17, 24, 32, 41].forEach((d, i) => {
+          const q = behind(d + (u.id % 3) * 2);
+          const jx = Math.sin(clock * 9 + i * 2 + u.id) * 3, jy = Math.cos(clock * 8 + i * 3 + u.id) * 3;
+          ctx.fillStyle = hexA(i % 2 ? '#ffffff' : tcol, 0.95 - i * 0.14);
+          ctx.beginPath(); ctx.arc(q.x + jx, q.y + jy, 3.4 - i * 0.4, 0, TAU); ctx.fill();
+        });
+        noGlow();
       }
     }
     ctx.save(); ctx.translate(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off);
