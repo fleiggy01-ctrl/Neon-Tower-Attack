@@ -327,9 +327,50 @@
     for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; pts.push((cx + Math.cos(a) * rr).toFixed(1) + ',' + (cy + Math.sin(a) * rr).toFixed(1)); }
     return pts.join(' ');
   }
+  // Each world has its own scenery behind the road: a tinted band, a set of themed shapes and a road colour.
+  function rnd(w, n) { const v = Math.sin(n * 127.1 + w * 311.7 + 7.3) * 43758.5453; return v - Math.floor(v); }
+  function sceneryFor(w, top, bot) {
+    const c = WORLD_PAL[w][0], c2 = WORLD_PAL[w][1], h = bot - top;
+    const n = Math.max(8, Math.round(h / 52));
+    let o = `<rect x="-60" y="${top}" width="${RW + 120}" height="${h}" fill="rgb(${c})" opacity=".05" stroke="none"/>`;
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = side < 0 ? 10 + rnd(w, i) * 70 : RW - 10 - rnd(w, i + 50) * 70;
+      const y = top + 20 + (i + rnd(w, i + 90) * 0.7) * (h - 40) / n;
+      const r = 6 + rnd(w, i + 20) * 16;
+      const col = i % 3 ? c : c2;
+      const st = `stroke="rgb(${col})" opacity=".3" fill="none" stroke-width="1.4"`;
+      switch (w) {
+        case 0: // docks: waves and crates
+          o += i % 3 === 0 ? `<rect x="${x - r / 2}" y="${y - r / 2}" width="${r}" height="${r}" ${st}/><path d="M${x - r / 2} ${y}h${r}M${x} ${y - r / 2}v${r}" ${st}/>`
+            : `<path d="M${x - 24} ${y}q6 -7 12 0t12 0t12 0t12 0" ${st}/>`; break;
+        case 1: // gardens: circuit traces
+          o += `<path d="M${x} ${y}h${side * -r}v${r * 1.4}h${side * -r * 0.8}" ${st}/><circle cx="${x + side * -r * 1.8}" cy="${y + r * 1.4}" r="3" ${st}/>`; break;
+        case 2: // canyon: jagged walls
+          o += `<path d="M${side < 0 ? -20 : RW + 20} ${y - r * 2}l${side * 28 + side * r} ${r}l${-side * 12} ${r}l${side * 10} ${r}l${-side * 14} ${r}" ${st}/>`; break;
+        case 3: // reef: bubbles and kelp
+          o += i % 3 === 0 ? `<path d="M${x} ${y + r * 2}q${-8} ${-r} 0 ${-r * 2}t0 ${-r * 2}" ${st}/>` : `<circle cx="${x}" cy="${y}" r="${r * 0.7}" ${st}/><circle cx="${x + 3}" cy="${y - 3}" r="1.5" ${st}/>`; break;
+        case 4: // foundry: gears and sparks
+          o += i % 2 ? `<circle cx="${x}" cy="${y}" r="${r}" stroke-dasharray="4 3" ${st}/><circle cx="${x}" cy="${y}" r="${r * 0.4}" ${st}/>` : `<path d="M${x} ${y}l${side * -10} 14m${side * 6} -6l${side * -8} 12" ${st}/>`; break;
+        case 5: // desert: dunes and a sun
+          o += i % 4 === 0 ? `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>` : `<path d="M${x - 34} ${y}q34 ${-r * 1.4} 68 0" ${st}/>`; break;
+        case 6: // peaks: mountains
+          o += `<path d="M${x - r * 1.4} ${y + r}l${r * 1.4} ${-r * 2}l${r * 1.4} ${r * 2}M${x - r * 0.4} ${y - r * 0.6}l${r * 0.4} ${r * 0.5}l${r * 0.5} ${-r * 0.4}" ${st}/>`; break;
+        case 7: // bazaar: hologram signs
+          o += `<path d="M${x} ${y - r}l${r} ${r}l${-r} ${r}l${-r} ${-r}z" ${st}/><path d="M${x - r * 0.4} ${y}h${r * 0.8}" ${st}/>`; break;
+        case 8: // quantum rail: tracks and ties
+          o += `<path d="M${x - 14} ${y - 18}v36M${x + 14} ${y - 18}v36" ${st}/><path d="M${x - 14} ${y - 12}h28M${x - 14} ${y}h28M${x - 14} ${y + 12}h28" ${st}/>`; break;
+        default: // citadel: nested squares
+          o += `<rect x="${x - r}" y="${y - r}" width="${r * 2}" height="${r * 2}" transform="rotate(${Math.round(rnd(w, i + 5) * 45)} ${x} ${y})" ${st}/><rect x="${x - r / 2}" y="${y - r / 2}" width="${r}" height="${r}" ${st}/>`;
+      }
+    }
+    return o;
+  }
   function renderRoad() {
-    const N = Math.min(E.MAX_LEVEL, Math.max(20, Math.ceil((save.unlocked + 6) / 10) * 10));
-    roadInfo = { N, step: 96, padTop: 110, padBot: 120 };
+    // Only the world you are in is shown. The next world stays in fog until its boss is beaten.
+    const N = Math.min(E.MAX_LEVEL, Math.max(10, Math.ceil(save.unlocked / 10) * 10));
+    const fogged = N < E.MAX_LEVEL;
+    roadInfo = { N, step: 96, padTop: fogged ? 240 : 110, padBot: 120 };
     roadInfo.H = roadInfo.padTop + roadInfo.padBot + (N - 1) * roadInfo.step;
     const pts = [{ x: 180, y: roadInfo.H - 30 }];
     for (let i = 1; i <= N; i++) pts.push(roadPoint(i));
@@ -339,16 +380,38 @@
     const curY = pts[cur].y;
     roadInfo.curY = curY;
 
+    const yOf = (i) => pts[i].y;
+    const worlds = Math.ceil(N / 10);
+    const stops = [];
+    let scenery = '';
+    for (let w = worlds - 1; w >= 0; w--) {
+      const first = w * 10 + 1, last = Math.min(N, w * 10 + 10);
+      const bot = w === 0 ? roadInfo.H : yOf(first) + roadInfo.step / 2;
+      const top = yOf(last) - roadInfo.step / 2;
+      const rgb = WORLD_PAL[w][0];
+      stops.push(`<stop offset="${Math.max(0, (top + 20) / roadInfo.H).toFixed(4)}" stop-color="rgb(${rgb})"/><stop offset="${Math.min(1, (bot - 20) / roadInfo.H).toFixed(4)}" stop-color="rgb(${rgb})"/>`);
+      scenery += sceneryFor(w, Math.max(0, top), bot);
+      if (w > 0) scenery += `<path d="M-40 ${bot} H${RW + 40}" stroke="rgb(${rgb})" stroke-width="1" stroke-dasharray="3 7" opacity=".45"/>`;
+    }
+    const wlast = worlds - 1;
+    const fog = fogged ? `
+      <defs><linearGradient id="fogg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05040f" stop-opacity="1"/><stop offset=".55" stop-color="#05040f" stop-opacity=".97"/><stop offset="1" stop-color="#05040f" stop-opacity="0"/></linearGradient></defs>
+      <rect x="-60" y="-10" width="${RW + 120}" height="${yOf(N) - 55}" fill="url(#fogg)" stroke="none"/>
+      <g class="fog" stroke="none"><ellipse class="fb1" cx="90" cy="${yOf(N) - 90}" rx="120" ry="26" fill="#7f8bad" opacity=".13"/><ellipse class="fb2" cx="280" cy="${yOf(N) - 120}" rx="130" ry="30" fill="#7f8bad" opacity=".11"/><ellipse class="fb1" cx="190" cy="${yOf(N) - 150}" rx="150" ry="24" fill="#7f8bad" opacity=".1"/></g>
+      <g transform="translate(180,${yOf(N) - 150})" stroke="#9aa6d6" stroke-width="2" fill="none"><rect x="-10" y="-4" width="20" height="16" rx="3" fill="#0a0a22"/><path d="M-6 -4v-6a6 6 0 0 1 12 0v6"/></g>
+      <text class="lbl" x="180" y="${yOf(N) - 118}" style="fill:#c4cdf0;font-size:12px">WORLD ${wlast + 2} · ???</text>
+      <text class="lbl" x="180" y="${yOf(N) - 100}" style="fill:#7f8bad">DEFEAT THE BOSS TO ENTER</text>` : '';
     let s = `<svg viewBox="0 0 ${RW} ${roadInfo.H}" xmlns="http://www.w3.org/2000/svg">
       <defs><clipPath id="done"><rect x="-50" y="${curY}" width="${RW + 100}" height="${roadInfo.H - curY + 60}"/></clipPath>
-      <linearGradient id="roadg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff2bd6"/><stop offset="1" stop-color="#00f0ff"/></linearGradient></defs>
-      <path d="${d}" stroke="#2a3470" stroke-width="30" opacity=".6"/>
+      <linearGradient id="roadg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${roadInfo.H}">${stops.join('')}</linearGradient></defs>
+      ${scenery}
+      <path d="${d}" stroke="url(#roadg)" stroke-width="30" opacity=".28"/>
       <path d="${d}" stroke="#080620" stroke-width="24"/>
-      <path d="${d}" stroke="#2a3470" stroke-width="2" stroke-dasharray="6 10" opacity=".8"/>
+      <path d="${d}" stroke="url(#roadg)" stroke-width="2" stroke-dasharray="6 10" opacity=".6"/>
       <g clip-path="url(#done)">
-        <path d="${d}" stroke="#00f0ff" stroke-width="30" opacity=".35" style="filter:drop-shadow(0 0 8px #00f0ff)"/>
+        <path d="${d}" stroke="url(#roadg)" stroke-width="30" opacity=".4" style="filter:drop-shadow(0 0 8px rgba(0,240,255,.6))"/>
         <path d="${d}" stroke="#06061a" stroke-width="24"/>
-        <path d="${d}" stroke="#00f0ff" stroke-width="2.5" stroke-dasharray="10 22" class="road-flow"/>
+        <path d="${d}" stroke="url(#roadg)" stroke-width="2.5" stroke-dasharray="10 22" class="road-flow"/>
       </g>
       <text x="180" y="${roadInfo.H - 8}" class="lbl" fill="#00f0ff" style="fill:#00f0ff">START</text>`;
     for (let i = 1; i <= N; i++) {
@@ -379,14 +442,15 @@
       const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt + speedLbl + forkLbl;
       const extra = i === save.unlocked
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
-      s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
+      const wcol = kind === 'normal' && !locked && !save.cleared[i] ? ` style="color:rgb(${WORLD_PAL[E.worldOf(i)][0]})"` : '';
+      s += `<g class="${cls}"${wcol} data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
         `<text class="num" y="${numY}">${i}</text>${starRow}${label}${wl}</g>`;
     }
     if (N >= E.MAX_LEVEL) {
       const top = pts[N];
       s += `<text class="lbl" x="${top.x}" y="${top.y - 72}" style="fill:${save.cleared[N] ? '#39ff88' : '#7f8bad'};font-size:11px">${save.cleared[N] ? 'CAMPAIGN COMPLETE' : 'THE LAST CASTLE'}</text>`;
     }
-    $('road').innerHTML = s + '</svg>';
+    $('road').innerHTML = s + fog + '</svg>';
   }
   function scrollRoadToCurrent() {
     const r = $('road');
