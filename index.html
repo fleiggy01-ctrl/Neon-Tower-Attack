@@ -28,6 +28,7 @@ window.addEventListener('error', function (e) {
 
   <!-- Title -->
   <section id="screen-title" class="screen active">
+    <div class="corner-tools right"><button class="icon-btn sound-btn" aria-label="Mute"></button><button class="icon-btn fs-btn" aria-label="Full screen"></button></div>
     <div class="title-box">
       <h1 class="logo">NEON<br><span>TOWER</span><br>ATTACK</h1>
       <p class="tag">Send the swarm. Beat the towers. Take the castle.</p>
@@ -38,8 +39,10 @@ window.addEventListener('error', function (e) {
   <!-- Menu: road + skills -->
   <section id="screen-menu" class="screen">
     <header class="topbar">
-      <div class="brand">NEON <span>TOWER</span> ATTACK</div>
+      <div class="brand">NEON <span>TOWER</span><span class="brand-extra"> ATTACK</span></div>
       <div class="pill shards" title="Shards: spend them in Skills"><i class="gem"></i><b id="shards">0</b></div>
+      <button class="icon-btn sound-btn" aria-label="Mute"></button>
+      <button class="icon-btn fs-btn" aria-label="Full screen"></button>
       <button id="btn-settings" class="icon-btn" aria-label="Settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
       </button>
@@ -74,6 +77,8 @@ window.addEventListener('error', function (e) {
     <div class="battle-body">
       <div id="stage">
         <canvas id="game" width="540" height="960"></canvas>
+        <div class="corner-tools left"><button class="icon-btn small sound-btn" aria-label="Mute"></button><button class="icon-btn small fs-btn" aria-label="Full screen"></button></div>
+        <button id="btn-speed" class="btn speed hidden" title="Game speed (F)">1x</button>
         <button id="btn-phase" class="btn phase hidden" title="Phase Shift (Space)"><span class="fill"></span><span class="lbl">PHASE</span></button>
         <div id="ov-ready" class="overlay hidden"></div>
         <div id="ov-pause" class="overlay hidden">

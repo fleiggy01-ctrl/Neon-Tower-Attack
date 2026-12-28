@@ -64,12 +64,13 @@
 
   // ---------- Settings ----------
   function loadSettings() {
-    const def = { orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait', chosen: false, muted: false };
+    const def = { orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait', chosen: false, muted: false, speed: 1 };
     try {
       const r = JSON.parse(localStorage.getItem(SET_KEY));
       if (r && typeof r === 'object') {
         if (r.chosen && (r.orientation === 'portrait' || r.orientation === 'landscape')) { def.orientation = r.orientation; def.chosen = true; }
         def.muted = !!r.muted;
+        if ([1, 2, 4].includes(r.speed)) def.speed = r.speed;
       }
     } catch (e) { /* defaults */ }
     return def;
@@ -141,6 +142,7 @@
     $('set-music-v').textContent = M.muted ? 'Off' : 'On';
     $('set-orient-v').textContent = isPortrait() ? 'Portrait' : 'Landscape';
     $('set-fs-v').textContent = isFs() ? 'On' : 'Off';
+    if (typeof syncQuickButtons === 'function') syncQuickButtons();
     $('set-fs').classList.toggle('hidden', !fsReq);
     $('fs-hint').classList.toggle('hidden', !!fsReq);
   }
@@ -149,7 +151,27 @@
   function openSettings() { syncSettingsUi(); $('settings').classList.remove('hidden'); }
   $('set-close').onclick = () => $('settings').classList.add('hidden');
   $('settings').addEventListener('pointerdown', (e) => { if (e.target === $('settings')) $('settings').classList.add('hidden'); });
-  $('set-music').onclick = () => { M.setMuted(!M.muted); settings.muted = M.muted; persistSettings(); syncSettingsUi(); };
+  // Quick buttons (title, menu and battle) and the settings row all share these.
+  const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>';
+  const ICON_MUTED = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
+  const ICON_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  const ICON_FS_EXIT = '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+  function syncQuickButtons() {
+    document.querySelectorAll('.sound-btn').forEach((b) => {
+      b.innerHTML = M.muted ? ICON_MUTED : ICON_SOUND;
+      b.setAttribute('aria-label', M.muted ? 'Unmute' : 'Mute');
+      b.classList.toggle('off', !!M.muted);
+    });
+    document.querySelectorAll('.fs-btn').forEach((b) => {
+      b.innerHTML = isFs() ? ICON_FS_EXIT : ICON_FS;
+      b.setAttribute('aria-label', isFs() ? 'Exit full screen' : 'Full screen');
+      b.classList.toggle('hidden', !fsReq); // e.g. iPhone browsers cannot go full screen
+    });
+  }
+  function setMuted(m) { M.setMuted(m); settings.muted = !!m; persistSettings(); syncSettingsUi(); syncQuickButtons(); }
+  document.querySelectorAll('.sound-btn').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); setMuted(!M.muted); }));
+  document.querySelectorAll('.fs-btn').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleFullscreen(); }));
+  $('set-music').onclick = () => setMuted(!M.muted);
   $('set-orient').onclick = () => setOrientation(isPortrait() ? 'landscape' : 'portrait', true);
   $('set-fs').onclick = toggleFullscreen;
   $('set-reset').onclick = () => {
@@ -258,7 +280,9 @@
       const numY = kind === 'boss' ? 14 : 6;
       const newU = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === i);
       const newTxt = newU ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:${E.UNITS[newU].color}">NEW: ${E.UNITS[newU].name.toUpperCase()}</text>` : '';
-      const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt;
+      const speedKey = Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === i);
+      const speedLbl = speedKey ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:#39ff88">UNLOCKS ${speedKey}x SPEED</text>` : '';
+      const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt + speedLbl;
       const extra = i === save.unlocked
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
       s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
@@ -443,6 +467,7 @@
     $('ov-pause').classList.add('hidden');
     buildUnitBar();
     $('btn-phase').classList.toggle('hidden', battle.stats.phaseDur <= 0);
+    refreshSpeedButton();
     bgCanvas = makeBackground(kind);
     fitCanvas();
     showReady();
@@ -562,6 +587,8 @@
     if (!$('screen-battle').classList.contains('active') || !battle) return;
     if (e.key === ' ') { e.preventDefault(); tryPhase(); return; }
     if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { setPaused(!paused); return; }
+    if (e.key === 'f' || e.key === 'F') { cycleSpeed(); return; }
+    if (e.key === 'm' || e.key === 'M') { setMuted(!M.muted); return; }
     const k = E.UNIT_ORDER.find((x) => E.UNITS[x].key === e.key);
     if (k && battle.stats.unit[k].unlocked) trySpawn(k);
   });
@@ -602,10 +629,13 @@
     M.setMode('menu', 1);
     const next = win ? `<button id="btn-next" class="btn">Next level</button>` : '';
     const fresh = win && E.UNIT_ORDER.find((k) => E.UNLOCK_LEVEL[k] === level + 1 && k !== 'sprinter');
+    const newSpeed = win && first ? Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === level) : null;
+    const speedNow = newSpeed ? `<p style="color:#39ff88"><b>${newSpeed}x speed unlocked!</b> Use the speed button in the corner of the battlefield.</p>` : '';
     const unlockedNow = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit ahead: <b>${E.UNITS[fresh].name}</b> unlocks on level ${level + 1}!</p>` : '';
     $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
       <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
       ${unlockedNow}
+      ${speedNow}
       ${win && level <= 2 ? '<p style="color:#ffd84d">Tip: spend your shards on <b>Hull</b> and <b>Power</b> for your units first, in the Skills tab.</p>' : ''}
       ${!win && (save.fails[level] || 0) === 2 ? '<p style="color:#39ff88">One more loss and you get extra coins on this level.</p>' : ''}
       <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (for the damage you dealt)' : ''} &middot; total ${save.shards}</p>
@@ -617,6 +647,27 @@
     $('btn-skills').onclick = () => goMenu('tree');
     $('btn-levels').onclick = () => goMenu('road');
   }
+
+  // ---------- Game speed ----------
+  // 2x unlocks after beating level 20 and 4x after beating level 40. The button cycles through what is unlocked.
+  function currentSpeed() {
+    const ok = E.speedsAvailable(save.cleared);
+    return ok.includes(settings.speed) ? settings.speed : 1;
+  }
+  function refreshSpeedButton() {
+    const ok = E.speedsAvailable(save.cleared);
+    $('btn-speed').classList.toggle('hidden', ok.length < 2);
+    $('btn-speed').textContent = currentSpeed() + 'x';
+    $('btn-speed').classList.toggle('fast', currentSpeed() > 1);
+  }
+  function cycleSpeed() {
+    const ok = E.speedsAvailable(save.cleared);
+    if (ok.length < 2) return;
+    settings.speed = ok[(ok.indexOf(currentSpeed()) + 1) % ok.length];
+    persistSettings();
+    refreshSpeedButton();
+  }
+  $('btn-speed').addEventListener('pointerdown', (e) => { e.preventDefault(); cycleSpeed(); });
 
   // ---------- Rendering ----------
   const PAL = {
@@ -863,7 +914,9 @@
     lastT = now;
     clock += dt;
     if (!ready && !paused && battle.status === 'run') {
-      E.step(battle, dt);
+      // At 2x and 4x the simulation runs several small steps per frame, so fights play out exactly as at 1x, only faster.
+      let left = dt * currentSpeed();
+      while (left > 1e-6 && battle.status === 'run') { const h = Math.min(left, 1 / 30); E.step(battle, h); left -= h; }
       processEvents(battle);
       if (shake > 0) shake -= dt;
       adaptQuality(raw);
@@ -877,6 +930,7 @@
   // ---------- Boot ----------
   M.muted = settings.muted;
   applyOrientation();
+  syncQuickButtons();
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });

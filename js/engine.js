@@ -8,6 +8,8 @@
   const TOWER_GROWTH = 1.05, CASTLE_GROWTH = 1.035, GROWTH_CAP_LEVEL = 50;
   // exponential up to the cap level, then slower (2.5% a level) because the upgrade costs make late levels of a skill expensive
   const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * Math.pow(1.025, L - GROWTH_CAP_LEVEL));
+  // Game speed buttons: speed -> level that must be beaten to unlock it.
+  const SPEED_UNLOCK = { 2: 20, 4: 40 };
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
   // Hidden budget = this share of the coins that beat the level for a player on the expected upgrade path.
   // Level 1 is slightly generous (103%). Each level after that is 0.5% tighter, down to 88% from level 31 on, so the
@@ -305,6 +307,13 @@
     return best || 'sprinter';
   }
 
+  /** Speeds the player can use, given the levels they have cleared. */
+  function speedsAvailable(cleared) {
+    const out = [1];
+    Object.keys(SPEED_UNLOCK).forEach((k) => { if (cleared && cleared[SPEED_UNLOCK[k]]) out.push(Number(k)); });
+    return out;
+  }
+
   function shardReward(L, firstClear) {
     const base = 4 + L;
     const kind = levelKind(L);
@@ -570,7 +579,7 @@
     W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
-    newBattle, spawn, usePhase, step, posAt, assistPct, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
+    newBattle, spawn, usePhase, step, posAt, assistPct, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

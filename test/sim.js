@@ -47,6 +47,26 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
   ok('assist adds 10%/20%/30% extra coins after 3/5/7 losses');
 }
 
+// --- speed buttons unlock by beating level 20 and 40
+{
+  assert.deepStrictEqual(E.speedsAvailable({}), [1]);
+  assert.deepStrictEqual(E.speedsAvailable({ 19: true, 21: true }), [1]);
+  assert.deepStrictEqual(E.speedsAvailable({ 20: true }), [1, 2]);
+  assert.deepStrictEqual(E.speedsAvailable({ 20: true, 40: true }), [1, 2, 4]);
+  // 4x is four times the game time in the same number of steps of at most 1/30s
+  const run = (secs, speed) => {
+    const s = E.newBattle(1, {}, 1, { coins: 3, rng: () => 0.5 });
+    E.spawn(s, 'sprinter');
+    let left = secs * speed;
+    while (left > 1e-6 && s.status === 'run') { const h = Math.min(left, 1 / 30); E.step(s, h); left -= h; }
+    return s;
+  };
+  assert(Math.abs(run(5, 4).t - 20) < 1e-6 && Math.abs(run(5, 2).t - 10) < 1e-6, 'game time advances at the chosen speed');
+  const a = run(10, 1), b = run(2.5, 4);
+  assert(Math.abs(a.units[0].s - b.units[0].s) < 1e-6, 'a unit travels the same distance at 4x in a quarter of the time');
+  ok('2x unlocks after level 20, 4x after level 40, and sped-up play matches normal play');
+}
+
 // --- spending and running out
 {
   const s = E.newBattle(1, {}, 1, { coins: 2, rng: () => 0.5 });
