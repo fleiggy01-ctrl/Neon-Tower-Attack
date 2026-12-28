@@ -113,6 +113,36 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
   ok('Cryo, Mines, EMP, Rally, Aegis, boss rules, endless waves, modifiers, stars and worlds work');
 }
 
+// --- forked roads
+{
+  const forks = []; for (let L = 1; L <= 100; L++) if (E.makeLevel(L).fork) forks.push(L);
+  assert.strictEqual(forks[0], 13);
+  assert(forks.every((L) => L >= 13 && L % 3 === 1 && E.levelKind(L) === 'normal'), 'forks only on plain levels from 13 on, every third level');
+  forks.forEach((L) => {
+    const lv = E.makeLevel(L);
+    assert.strictEqual(lv.paths.length, 2);
+    assert.deepStrictEqual(lv.paths[0].pts[0], lv.paths[1].pts[0], 'both roads start at the same gate');
+    const e0 = lv.paths[0].pts[lv.paths[0].pts.length - 1], e1 = lv.paths[1].pts[lv.paths[1].pts.length - 1];
+    assert.deepStrictEqual(e0, e1, 'both roads end at the castle');
+    assert(lv.lanes.every((ln) => Object.keys(ln.counts).length > 0), 'each road has towers');
+    assert(lv.lanes.every((ln) => ln.len / 46 < lv.limit - 20), 'a slow Bulwark can finish either road in time');
+    assert(['A', 'B', 'S', 'F'].includes(E.recommendedPlan(L)));
+  });
+  assert.strictEqual(E.recommendedPlan(12), 'A');
+  // a unit on road B walks road B, and arriving there hurts the castle
+  const f = E.newBattle(13, {}, 99, { coins: 20, rng: () => 0.5 });
+  E.spawn(f, 'sprinter', 1); E.spawn(f, 'sprinter', 0); E.spawn(f, 'sprinter', 7);
+  assert.deepStrictEqual(f.units.map((u) => u.lane), [1, 0, 1], 'lane is chosen when sending and clamped to the roads that exist');
+  f.towers.forEach((t) => { t.cd = 99; });
+  f.units[0].s = f.lv.paths[1].len - 1; f.units[1].s = 10;
+  const hp = f.castle.hp; E.step(f, 0.1);
+  assert(f.castle.hp < hp, 'a unit arriving on road B damages the castle');
+  const flat = E.newBattle(11, {}, 99, { coins: 5, rng: () => 0.5 });
+  E.spawn(flat, 'sprinter', 1);
+  assert.strictEqual(flat.units[0].lane, 0, 'a level without a fork only has road A');
+  ok('forked roads: 24 levels (13, 16, 19, ...), two roads with their own towers, the road is chosen per unit');
+}
+
 // --- assist after repeated losses
 {
   assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 20].map(E.assistPct), [0, 0, 0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3, 0.3]);
@@ -260,12 +290,12 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
 }
 
 // --- solver agrees with the stored table, and each unit helps where it unlocks
-for (const L of [1, 5, 10, 20, 30, 50]) {
+for (const L of [1, 5, 10, 13, 20, 28, 30, 50]) {
   const r = S.solve(L, S.availFor(L));
   assert.strictEqual(r.N, E.requiredCoins(L), 'table matches solver for L' + L + ' (rerun solve.js if rules changed)');
   const withBudget = r.N; // the expected player with all the coins they need
   if (L >= 20) assert(E.startingCoins(L, E.deriveStats({}, L)) < r.N, 'budget is below the requirement on L' + L);
-  assert(S.simulateBest(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L)), 'wins with the full requirement on L' + L);
+  assert(S.simulateBest(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L), null, r.plan), 'wins with the full requirement on L' + L);
 }
 ok('stored coin requirements match the solver and are winnable by the expected player, who starts short of it from the middle levels on');
 

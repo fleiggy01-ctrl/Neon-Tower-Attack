@@ -258,68 +258,113 @@
     pts.push({ x: castle.x - 20, y: castle.y });
     const path = buildPath(pts);
 
-    // tower candidates
-    const cands = [];
-    for (let s = 110; s < path.len - 120; s += 14) {
-      const p = posAt(path, s);
-      const g = path.segs.find((q) => s <= q.s0 + q.l) || path.segs[path.segs.length - 1];
-      const nx = -(g.b.y - g.a.y) / g.l, ny = (g.b.x - g.a.x) / g.l;
-      for (const side of [-1, 1]) {
-        for (const off of [48, 62]) {
-          const x = p.x + nx * off * side, y = p.y + ny * off * side;
-          if (x < 30 || x > W - 30 || y < 30 || y > H - 30) continue;
-          if (Math.hypot(x - castle.x, y - castle.y) < 85) continue;
-          if (distToPath(path, x, y) < 42) continue;
-          cands.push({ x, y, s });
+    // Some levels split the road in two. Each road has its own towers, so which road a unit takes matters.
+    const fork = L >= 13 && L % 3 === 1 && kind === 'normal';
+    let pathB = null;
+    if (fork) {
+      const frng = mulberry32(L * 977 + 3);
+      const ysB = ys.slice();
+      for (let i = 1; i < turns; i++) {
+        let y = H - ys[i];
+        y = Math.max(margin, Math.min(H - margin, y + (frng() - 0.5) * 60));
+        // keep the turns of the second road clear of the neighbouring legs of its own road
+        ysB[i] = Math.round(y);
+      }
+      const half = (x1 - x0) / Math.max(1, turns - 1) / 2;
+      const ptsB = [{ x: -10, y: ys[0] }];
+      for (let i = 1; i <= turns; i++) {
+        const x = Math.round(x0 + (i - 1) * ((x1 - x0) / Math.max(1, turns - 1)) + half);
+        ptsB.push({ x, y: ysB[i - 1] });
+        ptsB.push({ x, y: ysB[i] });
+      }
+      ptsB.push({ x: castle.x - 20, y: castle.y });
+      pathB = buildPath(ptsB);
+    }
+    const paths = pathB ? [path, pathB] : [path];
+    const distToRoads = (x, y) => Math.min(...paths.map((q) => distToPath(q, x, y)));
+    const candsFor = (pth) => {
+      const out = [];
+      for (let s = 110; s < pth.len - 120; s += 14) {
+        const p = posAt(pth, s);
+        const g = pth.segs.find((q) => s <= q.s0 + q.l) || pth.segs[pth.segs.length - 1];
+        const nx = -(g.b.y - g.a.y) / g.l, ny = (g.b.x - g.a.x) / g.l;
+        for (const side of [-1, 1]) {
+          for (const off of [48, 62]) {
+            const x = p.x + nx * off * side, y = p.y + ny * off * side;
+            if (x < 30 || x > W - 30 || y < 30 || y > H - 30) continue;
+            if (Math.hypot(x - castle.x, y - castle.y) < 85) continue;
+            if (distToRoads(x, y) < 42) continue;
+            out.push({ x, y, s });
+          }
         }
       }
-    }
+      return out;
+    };
+    const cands = candsFor(path);
 
     const count = Math.min(14, Math.max(L < 3 ? 2 : 3, 2 + Math.floor(L * 0.35)));
     const avail = L < 3 ? ['cannon'] : L < 6 ? ['cannon', 'laser'] : ['cannon', 'laser', 'pulse'];
     // Each level has a theme: most towers share one type, so matching units pay off.
     const trng = mulberry32(L * 31 + 9);
     const theme = L < 3 ? 'cannon' : L === 3 ? 'laser' : L === 6 ? 'pulse' : avail[Math.floor(trng() * avail.length)];
-    const others = avail.filter((t) => t !== theme);
-    const kinds = [];
-    const domN = others.length ? Math.ceil(count * 0.65) : count;
-    for (let k = 0; k < count; k++) kinds.push(k < domN ? theme : others[(k - domN) % others.length]);
-    // Area towers hit whole groups, so keep their number reasonable.
-    let pulses = 0;
-    for (let k = 0; k < kinds.length; k++) {
-      if (kinds[k] === 'pulse' && ++pulses > 4) kinds[k] = theme === 'pulse' ? 'cannon' : others.find((t) => t !== 'pulse') || 'cannon';
-    }
-    for (let k = kinds.length - 1; k > 0; k--) { const j = Math.floor(trng() * (k + 1)); const tmp = kinds[k]; kinds[k] = kinds[j]; kinds[j] = tmp; }
+    const kindsFor = (n, th) => {
+      const oth = avail.filter((t) => t !== th);
+      const ks = [];
+      const domN = oth.length ? Math.ceil(n * 0.65) : n;
+      for (let k = 0; k < n; k++) ks.push(k < domN ? th : oth[(k - domN) % oth.length]);
+      // Area towers hit whole groups, so keep their number reasonable.
+      let pulses = 0;
+      for (let k = 0; k < ks.length; k++) {
+        if (ks[k] === 'pulse' && ++pulses > 4) ks[k] = th === 'pulse' ? 'cannon' : oth.find((t) => t !== 'pulse') || 'cannon';
+      }
+      for (let k = ks.length - 1; k > 0; k--) { const j = Math.floor(trng() * (k + 1)); const tmp = ks[k]; ks[k] = ks[j]; ks[j] = tmp; }
+      return ks;
+    };
     const towers = [];
-    const place = (type, target) => {
-      const sorted = cands
+    const placeOn = (list, type, target, lane) => {
+      const sorted = list
         .map((c) => ({ c, k: Math.abs(c.s - target) + rng() * 40 }))
         .sort((a, b) => a.k - b.k);
       for (const { c } of sorted) {
         if (towers.every((t) => Math.hypot(t.x - c.x, t.y - c.y) >= 72)) {
-          towers.push({ type, x: c.x, y: c.y, s: c.s });
+          towers.push({ type, x: c.x, y: c.y, s: c.s, lane });
           return true;
         }
       }
       return false;
     };
+    const place = (type, target) => placeOn(cands, type, target, 0);
     const span = path.len - 300;
-    for (let k = 0; k < count; k++) {
-      place(kinds[k], 150 + ((k + 0.5) / count) * span);
-    }
     const guardians = kind === 'boss' ? 2 : kind === 'mini' ? 1 : 0;
-    for (let k = 0; k < guardians; k++) {
-      place('guardian', 150 + ((k + 1) / (guardians + 1)) * span);
-    }
-
-    // support towers: Cryo from level 8, Mines on the road from level 15
     const cryoN = L >= 8 ? 1 + Math.floor((L - 8) / 25) : 0;
-    for (let k = 0; k < cryoN; k++) place('cryo', 220 + ((k + 0.5) / cryoN) * (span - 120));
     const mineN = L >= 15 ? 1 + Math.floor((L - 15) / 30) : 0;
-    for (let k = 0; k < mineN; k++) {
-      const ms = path.len * (0.3 + 0.5 * ((k + 0.5) / mineN));
-      const mp = posAt(path, ms);
-      towers.push({ type: 'mine', x: mp.x, y: mp.y, s: ms });
+    if (!fork) {
+      const kinds = kindsFor(count, theme);
+      for (let k = 0; k < count; k++) place(kinds[k], 150 + ((k + 0.5) / count) * span);
+      for (let k = 0; k < guardians; k++) place('guardian', 150 + ((k + 1) / (guardians + 1)) * span);
+      // support towers: Cryo from level 8, Mines on the road from level 15
+      for (let k = 0; k < cryoN; k++) place('cryo', 220 + ((k + 0.5) / cryoN) * (span - 120));
+      for (let k = 0; k < mineN; k++) {
+        const ms = path.len * (0.3 + 0.5 * ((k + 0.5) / mineN));
+        const mp = posAt(path, ms);
+        towers.push({ type: 'mine', x: mp.x, y: mp.y, s: ms, lane: 0 });
+      }
+    } else {
+      // two roads: each gets about half the towers, and a different main type, so units fit one road better than the other
+      const second = avail[(avail.indexOf(theme) + 1) % avail.length];
+      const counts = [Math.ceil(count / 2), Math.floor(count / 2)];
+      paths.forEach((pth, lane) => {
+        const list = lane === 0 ? cands : candsFor(pth);
+        const ks = kindsFor(counts[lane], lane === 0 ? theme : second);
+        const lspan = pth.len - 300;
+        for (let k = 0; k < counts[lane]; k++) placeOn(list, ks[k], 150 + ((k + 0.5) / counts[lane]) * lspan, lane);
+        if (lane < cryoN || (cryoN === 1 && lane === 0)) placeOn(list, 'cryo', 220 + 0.5 * (lspan - 120), lane);
+        for (let k = 0; k < mineN; k++) {
+          const ms = pth.len * (0.3 + 0.5 * ((k + 0.5) / mineN));
+          const mp = posAt(pth, ms);
+          towers.push({ type: 'mine', x: mp.x, y: mp.y, s: ms, lane });
+        }
+      });
     }
 
     const kindMul = kind === 'boss' ? 1.6 : kind === 'mini' ? 1.2 : 1;
@@ -328,7 +373,8 @@
       : kind === 'mini' ? { every: 5, radius: 95, dmg: 8 } : null;
 
     const lvl = {
-      L, kind, limit: TIME_LIMITS[kind], path, towers, castle, bossRule: bossRuleFor(L, kind), world: worldOf(L),
+      L, kind, limit: TIME_LIMITS[kind], path, paths, fork, towers, castle, bossRule: bossRuleFor(L, kind), world: worldOf(L),
+      lanes: paths.map((pth, lane) => ({ len: pth.len, counts: towers.filter((t) => (t.lane || 0) === lane).reduce((c, t) => { c[t.type] = (c[t.type] || 0) + 1; return c; }, {}) })),
       towerMult: growth(TOWER_GROWTH, L) / TOWER_GROWTH,
     };
     levelCache[L] = lvl;
@@ -444,7 +490,26 @@
       const last = table.length - 1;
       str = table.mix[L] || (last >= 20 ? table.mix[last - 10 + (L % 10 === 0 ? 10 : L % 10)] : null);
     }
-    return (str || 's100').split(',').map((p) => [names[p[0]], parseInt(p.slice(1), 10)]);
+    return (str || 's100').split(';')[0].split(',').map((p) => [names[p[0]], parseInt(p.slice(1), 10)]);
+  }
+  /** On roads that fork: 'A' or 'B' (everything down one road), 'S' (split evenly) or 'F' (each unit takes the road it resists). */
+  function recommendedPlan(L) {
+    const table = root.NTA_REQUIRED || REQ_FALLBACK_TABLE;
+    if (!makeLevel(L).fork || !table || !table.mix) return 'A';
+    const str = table.mix[L] || '';
+    return str.split(';')[1] || 'A';
+  }
+  /** Which road suits each unit best: the one with more towers of the type it resists (the Medic follows the group). */
+  function laneFit(L) {
+    const lv = makeLevel(L);
+    const fit = {};
+    UNIT_ORDER.forEach((k) => {
+      const res = UNITS[k].res;
+      if (!res || lv.lanes.length < 2) { fit[k] = 0; return; }
+      const score = lv.lanes.map((ln) => Object.keys(ln.counts).reduce((t, ty) => t + (TOWERS[ty].dt === res ? ln.counts[ty] : 0), 0));
+      fit[k] = score[1] > score[0] ? 1 : 0;
+    });
+    return fit;
   }
   /** Hidden budget: a share of the required coins (see budgetMargin), plus whatever the skill tree adds. */
   function startingCoins(L, stats) {
@@ -502,16 +567,17 @@
     return 1;
   }
 
-  function spawn(s, key) {
+  function spawn(s, key, lane) {
     if (s.status !== 'run') return false;
     const us = s.stats.unit[key];
     const def = UNITS[key];
     if (!us || !us.unlocked || s.coins < def.cost) return false;
     const free = s.stats.free > 0 && s.rng() < s.stats.free;
     if (!free) { s.coins -= def.cost; s.spent += def.cost; }
-    const p = s.lv.path.pts[0];
+    const ln = Math.max(0, Math.min((lane | 0), s.lv.paths.length - 1));
+    const p = s.lv.paths[ln].pts[0];
     const make = () => ({
-      id: s.nextId++, key, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
+      id: s.nextId++, key, lane: ln, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
       speed: us.speed, power: us.power, res: def.res, weak: def.weak, resF: us.resF,
       heal: us.heal, healRange: us.healRange, focus: us.focus, shieldPct: us.shieldPct, shield: 0, shielded: false, dmgMul: us.dmgMul, armor: us.armor,
       cost: def.cost, r: def.r, color: def.color, hitT: 0, slowImmune: !!def.slowImmune, mineMul: def.mineMul || 1,
@@ -590,7 +656,6 @@
     const overcharge = castle.rule === 'overcharge' && castle.hp < castle.max * 0.5 ? 1.5 : 1;
     const emp = s.empT > 0;
 
-    const path = s.lv.path;
     // units
     for (const u of s.units) {
       let sp = u.speed;
@@ -599,7 +664,7 @@
       if (u.slowT > 0) u.slowT -= dt;
       u.s += sp * dt;
       if (u.hitT > 0) u.hitT -= dt;
-      const p = posAt(path, u.s);
+      const p = posAt(s.lv.paths[u.lane], u.s);
       u.x = p.x; u.y = p.y;
       if (u.shieldPct > 0) {
         // Barrier: every unit gets one shield the first time it is near a Medic
@@ -622,7 +687,7 @@
     }
     // arrivals
     for (const u of s.units) {
-      if (u.s >= path.len && u.hp > 0) {
+      if (u.s >= s.lv.paths[u.lane].len && u.hp > 0) {
         u.hp = 0; u.arrived = true;
         if (s.castle.shielded) {
           // Shield Phase: the castle takes nothing and the unit is wasted
@@ -728,7 +793,7 @@
     W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, shardReward,
-    newBattle, spawn, usePhase, step, posAt, assistPct, starsFor, useAbility, abilityState, ABILITIES, WORLD_NAMES, worldOf, MODIFIERS, MODIFIER_KEYS, BOSS_RULES, ENDLESS_STEP, MAX_LEVEL, unlockGrant, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
+    newBattle, spawn, usePhase, step, posAt, assistPct, recommendedPlan, laneFit, starsFor, useAbility, abilityState, ABILITIES, WORLD_NAMES, worldOf, MODIFIERS, MODIFIER_KEYS, BOSS_RULES, ENDLESS_STEP, MAX_LEVEL, unlockGrant, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
