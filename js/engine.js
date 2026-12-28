@@ -640,6 +640,9 @@
     if (src) u.lastHit = src;
   }
 
+  // Distance check without a square root. Squared distances are compared, which is much faster than
+  // Math.hypot inside the per-unit loops.
+  function within(x1, y1, x2, y2, r) { const dx = x1 - x2, dy = y1 - y2; return dx * dx + dy * dy <= r * r; }
   function step(s, dt) {
     if (s.status !== 'run' || !(dt > 0)) return;
     s.t += dt;
@@ -669,13 +672,13 @@
       if (u.shieldPct > 0) {
         // Barrier: every unit gets one shield the first time it is near a Medic
         for (const o of s.units) {
-          if (!o.shielded && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange) { o.shielded = true; o.shield = u.shieldPct * o.max; }
+          if (!o.shielded && within(o.x, o.y, u.x, u.y, u.healRange)) { o.shielded = true; o.shield = u.shieldPct * o.max; }
         }
       }
       if (u.heal > 0) {
         // Healing is shared between the injured units in range, so big groups get less each.
         // Triage sends part of it to the unit in the worst shape (usually the one the towers are shooting).
-        const hurt = s.units.filter((o) => o !== u && o.hp < o.max && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange);
+        const hurt = s.units.filter((o) => o !== u && o.hp < o.max && within(o.x, o.y, u.x, u.y, u.healRange));
         if (hurt.length) {
           const total = u.heal * dt;
           const worst = hurt.reduce((a, o) => (o.hp / o.max < a.hp / a.max ? o : a));
@@ -713,9 +716,9 @@
         // a Mine sits on the road and goes off under the first units that reach it, then re-arms
         if (!t.armed) { t.rearm -= dt; if (t.rearm <= 0) t.armed = true; continue; }
         if (emp) continue;
-        if (s.units.some((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range)) {
+        if (s.units.some((u) => u.hp > 0 && within(u.x, u.y, t.x, t.y, t.range))) {
           t.armed = false; t.rearm = MINE_REARM; t.flash = 0.3;
-          const hit = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.blast).sort((a, b) => b.s - a.s);
+          const hit = s.units.filter((u) => u.hp > 0 && within(u.x, u.y, t.x, t.y, t.blast)).sort((a, b) => b.s - a.s);
           for (let i = 0; i < hit.length && i < MINE_TARGETS; i++) damageUnit(s, hit[i], t.dmg, t.dt, 'mine');
           s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 6, r1: t.blast, life: 0.45, t: 0, color: TOWERS.mine.color });
           s.events.push({ type: 'shot', tt: 'pulse' });
@@ -727,7 +730,7 @@
       let target = null;
       for (const u of s.units) {
         if (u.hp <= 0) continue;
-        if (Math.hypot(u.x - t.x, u.y - t.y) <= t.range && (!target || u.s > target.s)) target = u;
+        if (within(u.x, u.y, t.x, t.y, t.range) && (!target || u.s > target.s)) target = u;
       }
       if (!target) { t.cd = 0; continue; }
       t.cd = 1 / (t.rate * overcharge);
@@ -736,13 +739,13 @@
       const col = TOWERS[t.type].color;
       if (t.slow) {
         // Cryo: slows the leading units in range and chips them
-        const near = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range).sort((a, b) => b.s - a.s);
+        const near = s.units.filter((u) => u.hp > 0 && within(u.x, u.y, t.x, t.y, t.range)).sort((a, b) => b.s - a.s);
         for (let i = 0; i < near.length && i < 4; i++) { if (!near[i].slowImmune) near[i].slowT = SLOW_TIME; damageUnit(s, near[i], t.dmg, t.dt, 'cryo'); }
         s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 8, r1: t.range, life: 0.4, t: 0, color: col });
         s.events.push({ type: 'shot', tt: 'pulse' });
       } else if (t.aoe) {
         // a pulse hits the leading units in range, up to PULSE_TARGETS
-        const inRange = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range).sort((a, b) => b.s - a.s);
+        const inRange = s.units.filter((u) => u.hp > 0 && within(u.x, u.y, t.x, t.y, t.range)).sort((a, b) => b.s - a.s);
         for (let i = 0; i < inRange.length && i < PULSE_TARGETS; i++) damageUnit(s, inRange[i], t.dmg, t.dt, t.type);
         s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 8, r1: t.range, life: 0.35, t: 0, color: col });
         s.events.push({ type: 'shot', tt: 'pulse' });
@@ -761,7 +764,7 @@
         s.castle.pulseCd = cp.every;
         const d = cp.dmg * s.lv.towerMult * s.mult;
         let any = false;
-        const near = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - s.castle.x, u.y - s.castle.y) <= cp.radius).sort((a, b) => b.s - a.s);
+        const near = s.units.filter((u) => u.hp > 0 && within(u.x, u.y, s.castle.x, s.castle.y, cp.radius)).sort((a, b) => b.s - a.s);
         for (let i = 0; i < near.length && i < CASTLE_PULSE_TARGETS; i++) { damageUnit(s, near[i], d, 'omni', 'castle'); any = true; }
         s.fx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, r0: 20, r1: cp.radius, life: 0.5, t: 0, color: '#ff3355' });
         if (any) s.events.push({ type: 'shot', tt: 'castle' });

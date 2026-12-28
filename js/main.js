@@ -694,7 +694,7 @@
   // ---------- Battle ----------
   let battle = null, paused = false, ready = false, level = 1, assist = 0, hintShown = false;
   let lastT = 0, bgCanvas = null, shake = 0, winAge = 0, vfx = [], floaters = [];
-  let dispScale = 1, pixelRatio = 1, quality = 1, lw = E.W, lh = E.H;
+  let dispScale = 1, pixelRatio = 1, quality = 1, lite = false, lw = E.W, lh = E.H;
   const canvas = $('game'), ctx = canvas.getContext('2d');
 
   function fitCanvas() {
@@ -744,7 +744,7 @@
       opts = { assist };
     }
     battle = E.newBattle(L, skillsForBattle(), save.unlocked, opts);
-    paused = false; ready = true; shake = 0; hintShown = false; winAge = 0; vfx = []; floaters = []; coachOn = false;
+    paused = false; ready = true; shake = 0; hintShown = false; frameAvg = 16; slowRun = 0; hudCache.clear(); lastHud = ''; winAge = 0; vfx = []; floaters = []; coachOn = false;
     show('battle');
     $('hud-level').textContent = runMode.type === 'daily' ? 'DAILY' : runMode.type === 'endless' ? 'WAVE ' + runMode.wave : 'LEVEL ' + L;
     const badge = $('hud-kind');
@@ -869,9 +869,15 @@
     else if (battle.coins > 0) msg = 'Keep holding until your coins run out.';
     else if (battle.units.length) msg = 'Now watch them reach the castle!';
     if (!msg) { coachOn = false; c.classList.add('hidden'); return; }
-    if (c.dataset.msg !== msg) { c.dataset.msg = msg; c.innerHTML = msg + ARROW; }
+    if (c.dataset.msg !== msg) { c.dataset.msg = msg; c.innerHTML = '<button class="coach-x" aria-label="Close tip">&times;</button>' + msg + ARROW; }
     c.classList.remove('hidden');
   }
+
+  // The X on a tip closes it for the rest of the battle.
+  $('coach').addEventListener('click', (e) => {
+    if (!e.target.closest('.coach-x')) return;
+    coachOn = false; $('coach').classList.add('hidden');
+  });
 
   const UNIT_SVG = {
     sprinter: '<path d="M21 12L5 19l4-7-4-7z"/>',
@@ -1152,7 +1158,7 @@
     return c;
   }
 
-  function glow(color, blur) { if (quality) { ctx.shadowColor = color; ctx.shadowBlur = blur; } }
+  function glow(color, blur) { if (quality && !lite) { ctx.shadowColor = color; ctx.shadowBlur = blur; } }
   function noGlow() { ctx.shadowBlur = 0; }
   function hexA(hex, a) {
     const n = parseInt(hex.slice(1), 16);
@@ -1161,124 +1167,196 @@
   // sprites are drawn a little bigger when the screen is small
   function spriteScale() { return Math.max(1, Math.min(1.7, 0.85 / dispScale)); }
 
-  function drawPath(lv, time) {
+  function roadColor(lv, lane) {
     const roadRgb = cosOf('roads', styleOf().road).rgb;
     const pal = palFor(lv.kind, lv.L);
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    lv.paths.forEach((pth, lane) => {
-      const pts = pth.pts;
-      // on a fork the second road gets the second colour, so the two are easy to tell apart
-      const a = lane === 0 ? (roadRgb || pal[0]) : (lv.kind === 'normal' ? pal[1] : pal[1]);
-      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      glow(`rgb(${a})`, 14);
-      ctx.strokeStyle = `rgba(${a},0.85)`; ctx.lineWidth = 36; ctx.stroke();
-      noGlow();
-      ctx.strokeStyle = '#080620'; ctx.lineWidth = 31; ctx.stroke();
-      ctx.setLineDash([10, 18]); ctx.lineDashOffset = -time * 40;
-      ctx.strokeStyle = `rgba(${a},0.5)`; ctx.lineWidth = 2; ctx.stroke();
-      ctx.setLineDash([]);
+    return lane === 0 ? (roadRgb || pal[0]) : pal[1];
+  }
+  function tracePath(g, pts) {
+    g.beginPath(); g.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+  }
+  // The parts of the battlefield that never move (grid, road, tower ranges, start gate) are drawn once into
+  // a canvas at screen resolution, so each frame copies one image instead of redrawing them with glow.
+  let staticCanvas = null, staticKey = '';
+  function staticLayer(s) {
+    const key = [canvas.width, canvas.height, quality, isPortrait(), s.lv.L, s.lv.kind, styleOf().road, bgCanvas && bgCanvas.width].join('|');
+    if (staticCanvas && key === staticKey && staticCanvas._lv === s.lv) return staticCanvas;
+    const c = staticCanvas || document.createElement('canvas');
+    c.width = canvas.width; c.height = canvas.height; c._lv = s.lv;
+    const g = c.getContext('2d');
+    const base = pixelRatio * dispScale;
+    g.setTransform(base, 0, 0, base, 0, 0);
+    g.drawImage(bgCanvas, 0, 0);
+    if (isPortrait()) g.transform(0, 1, 1, 0, 0, 0);
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    s.lv.paths.forEach((pth, lane) => {
+      const a = roadColor(s.lv, lane);
+      tracePath(g, pth.pts);
+      if (quality) { g.shadowColor = `rgb(${a})`; g.shadowBlur = 14; }
+      g.strokeStyle = `rgba(${a},0.85)`; g.lineWidth = 36; g.stroke();
+      g.shadowBlur = 0;
+      g.strokeStyle = '#080620'; g.lineWidth = 31; g.stroke();
     });
+    // tower ranges and mine blast zones
+    s.towers.forEach((t) => {
+      const col = E.TOWERS[t.type].color;
+      g.beginPath(); g.arc(t.x, t.y, t.mine ? t.blast : t.range, 0, TAU);
+      g.fillStyle = hexA(col, t.mine ? 0.02 : 0.04); g.fill();
+      g.strokeStyle = hexA(col, 0.2); g.lineWidth = 1.5; g.stroke();
+    });
+    const p0 = s.lv.paths[0].pts[0];
+    if (quality) { g.shadowColor = '#00f0ff'; g.shadowBlur = 16; }
+    g.strokeStyle = '#00f0ff'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(8, p0.y - 24); g.lineTo(8, p0.y + 24); g.stroke(); g.shadowBlur = 0;
+    staticCanvas = c; staticKey = key;
+    return c;
+  }
+  // the moving dashes on the road and the A/B letters on forks
+  function drawPath(lv, time) {
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.setLineDash([10, 18]); ctx.lineDashOffset = -time * 40; ctx.lineWidth = 2;
+    lv.paths.forEach((pth, lane) => {
+      tracePath(ctx, pth.pts);
+      ctx.strokeStyle = `rgba(${roadColor(lv, lane)},0.5)`; ctx.stroke();
+    });
+    ctx.setLineDash([]);
     if (lv.fork) {
       // road letters, drawn upright
       lv.paths.forEach((pth, lane) => {
         const p = E.posAt(pth, pth.len * 0.3);
-        const a = lane === 0 ? (roadRgb || pal[0]) : pal[1];
         ctx.save(); ctx.translate(p.x, p.y);
         if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
         ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = `rgb(${a})`; ctx.fillText(lane === 0 ? 'A' : 'B', 0, 0);
+        ctx.fillStyle = `rgb(${roadColor(lv, lane)})`; ctx.fillText(lane === 0 ? 'A' : 'B', 0, 0);
         ctx.restore();
       });
     }
   }
 
+  // Glowing sprites are drawn once per look (shape, colour, flash) at screen resolution and then copied.
+  // Canvas shadows are slow on phones; copying a small image is fast.
+  const spriteCache = new Map();
+  let spriteRes = 0, spriteQ = -1;
+  function sprite(id, half, draw) {
+    const res = pixelRatio * dispScale * spriteScale();
+    if (res !== spriteRes || quality !== spriteQ) { spriteCache.clear(); spriteRes = res; spriteQ = quality; }
+    let c = spriteCache.get(id);
+    if (!c) {
+      c = document.createElement('canvas');
+      const n = Math.max(2, Math.ceil(half * 2 * res));
+      c.width = c.height = n;
+      const g = c.getContext('2d');
+      g.translate(n / 2, n / 2); g.scale(n / (half * 2), n / (half * 2));
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      draw(g);
+      spriteCache.set(id, c);
+    }
+    return c;
+  }
+  function blit(c, half) { ctx.drawImage(c, -half, -half, half * 2, half * 2); }
+  function sGlow(g, color, blur) { if (quality) { g.shadowColor = color; g.shadowBlur = blur; } }
+
+  function towerSprite(t) {
+    const col = E.TOWERS[t.type].color, flash = t.flash > 0;
+    const armed = t.type !== 'mine' || t.armed;
+    return sprite(`t|${t.type}|${col}|${flash}|${armed}`, 34, (g) => {
+      sGlow(g, col, flash ? 28 : 12);
+      g.strokeStyle = col; g.fillStyle = flash ? hexA(col, 0.7) : hexA(col, 0.18); g.lineWidth = 2.5;
+      if (t.type === 'cannon') {
+        g.beginPath(); g.rect(-10, -10, 20, 20); g.fill(); g.stroke();
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(18, 0); g.lineWidth = 4; g.stroke();
+      } else if (t.type === 'laser') {
+        g.beginPath(); g.moveTo(14, 0); g.lineTo(-10, 10); g.lineTo(-10, -10); g.closePath(); g.fill(); g.stroke();
+      } else if (t.type === 'cryo') {
+        for (let i = 0; i < 3; i++) { const an = i * Math.PI / 3; g.beginPath(); g.moveTo(Math.cos(an) * 13, Math.sin(an) * 13); g.lineTo(-Math.cos(an) * 13, -Math.sin(an) * 13); g.stroke(); }
+        g.beginPath(); g.arc(0, 0, 4, 0, TAU); g.fill(); g.stroke();
+      } else if (t.type === 'mine') {
+        if (!armed) { g.globalAlpha = 0.35; g.setLineDash([3, 3]); }
+        const pr = 7;
+        g.beginPath(); g.moveTo(0, -pr); g.lineTo(pr, 0); g.lineTo(0, pr); g.lineTo(-pr, 0); g.closePath(); g.fill(); g.stroke();
+        g.beginPath(); g.arc(0, 0, 2, 0, TAU); g.fillStyle = col; g.fill();
+      } else if (t.type === 'pulse') {
+        g.beginPath(); g.arc(0, 0, 11, 0, TAU); g.fill(); g.stroke();
+      } else {
+        g.beginPath();
+        for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3; g.lineTo(Math.cos(an) * 18, Math.sin(an) * 18); }
+        g.closePath(); g.fill(); g.stroke();
+        g.beginPath(); g.arc(0, 0, 6, 0, TAU); g.stroke();
+      }
+    });
+  }
   function drawTower(t, time, sc) {
     const col = E.TOWERS[t.type].color;
     ctx.save();
     if (battle && battle.empT > 0) ctx.globalAlpha = 0.3; // EMP Burst: the tower is offline
     ctx.translate(t.x, t.y);
-    ctx.beginPath(); ctx.arc(0, 0, t.mine ? t.blast : t.range, 0, TAU);
-    ctx.fillStyle = hexA(col, t.mine ? 0.02 : 0.04); ctx.fill();
-    ctx.strokeStyle = hexA(col, 0.2); ctx.lineWidth = 1.5; ctx.stroke();
     ctx.scale(sc, sc);
-    glow(col, t.flash > 0 ? 28 : 12);
-    ctx.strokeStyle = col; ctx.fillStyle = t.flash > 0 ? hexA(col, 0.7) : hexA(col, 0.18); ctx.lineWidth = 2.5;
-    if (t.type === 'cannon') {
-      ctx.rotate(t.angle);
-      ctx.beginPath(); ctx.rect(-10, -10, 20, 20); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18, 0); ctx.lineWidth = 4; ctx.stroke();
-    } else if (t.type === 'laser') {
-      ctx.rotate(t.angle);
-      ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-10, 10); ctx.lineTo(-10, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
-    } else if (t.type === 'cryo') {
-      for (let i = 0; i < 3; i++) { const an = i * Math.PI / 3 + time * 0.4; ctx.beginPath(); ctx.moveTo(Math.cos(an) * 13, Math.sin(an) * 13); ctx.lineTo(-Math.cos(an) * 13, -Math.sin(an) * 13); ctx.stroke(); }
-      ctx.beginPath(); ctx.arc(0, 0, 4, 0, TAU); ctx.fill(); ctx.stroke();
-    } else if (t.type === 'mine') {
-      if (!t.armed) { ctx.globalAlpha *= 0.35; ctx.setLineDash([3, 3]); }
-      const pr = 7 + (t.armed ? Math.sin(time * 6) * 1.5 : 0);
-      ctx.beginPath(); ctx.moveTo(0, -pr); ctx.lineTo(pr, 0); ctx.lineTo(0, pr); ctx.lineTo(-pr, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, 2, 0, TAU); ctx.fillStyle = col; ctx.fill(); ctx.setLineDash([]);
-    } else if (t.type === 'pulse') {
-      ctx.beginPath(); ctx.arc(0, 0, 11, 0, TAU); ctx.fill(); ctx.stroke();
+    if (t.type === 'cannon' || t.type === 'laser') ctx.rotate(t.angle);
+    else if (t.type === 'cryo') ctx.rotate(time * 0.4);
+    else if (t.type === 'mine') { if (t.armed) { const k = 1 + Math.sin(time * 6) * 1.5 / 7; ctx.scale(k, k); } }
+    else if (t.type !== 'pulse') ctx.rotate(time * 0.5);
+    blit(towerSprite(t), 34);
+    if (t.type === 'pulse') {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(0, 0, 5 + 2 * Math.sin(time * 4), 0, TAU); ctx.stroke();
-    } else {
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3 + time * 0.5; ctx.lineTo(Math.cos(an) * 18, Math.sin(an) * 18); }
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.stroke();
     }
-    ctx.restore(); noGlow();
+    ctx.restore();
   }
 
+  function unitSprite(u, col, ucol) {
+    const r = u.r;
+    return sprite(`u|${u.key}|${r}|${col}|${ucol}`, r + 12, (g) => {
+      sGlow(g, col, 12); g.strokeStyle = col; g.fillStyle = hexA(ucol, 0.35); g.lineWidth = 2;
+      g.beginPath();
+      if (u.key === 'sprinter') { g.moveTo(r, 0); g.lineTo(-r, r * 0.8); g.lineTo(-r * 0.5, 0); g.lineTo(-r, -r * 0.8); g.closePath(); }
+      else if (u.key === 'bulwark') { g.rect(-r, -r, r * 2, r * 2); }
+      else if (u.key === 'phantom') { g.moveTo(r, 0); g.lineTo(0, r); g.lineTo(-r, 0); g.lineTo(0, -r); g.closePath(); }
+      else { g.arc(0, 0, r, 0, TAU); }
+      g.fill(); g.stroke();
+      if (u.key === 'medic') { g.beginPath(); g.moveTo(-4, 0); g.lineTo(4, 0); g.moveTo(0, -4); g.lineTo(0, 4); g.stroke(); }
+    });
+  }
   function drawUnit(u, s, sc) {
     const lanePath = s.lv.paths[u.lane || 0];
     const nxt = E.posAt(lanePath, u.s + 3);
     const ang = Math.atan2(nxt.y - u.y, nxt.x - u.x);
     // Units sent together would sit on top of each other, so each one gets a small, fixed sideways offset.
     const off = ((u.id * 37) % 17) - 8;
-    const trail = styleOf().trail;
+    const ox = -Math.sin(ang) * off, oy = Math.cos(ang) * off;
+    const ucol = unitColor(u);
+    const trail = lite ? 'none' : styleOf().trail;
     if (trail !== 'none' && u.s > 4) {
-      const tcol = unitColor(u);
-      const behind = (d) => { const q = E.posAt(lanePath, Math.max(0, u.s - d)); return { x: q.x - Math.sin(ang) * off, y: q.y + Math.cos(ang) * off }; };
+      const behind = (d) => { const q = E.posAt(lanePath, Math.max(0, u.s - d)); return { x: q.x + ox, y: q.y + oy }; };
       if (trail === 'comet') {
         const q = behind(60);
-        const grad = ctx.createLinearGradient(u.x, u.y, q.x, q.y);
-        grad.addColorStop(0, hexA(tcol, 0.95)); grad.addColorStop(1, hexA(tcol, 0));
-        glow(tcol, 14);
-        ctx.strokeStyle = grad; ctx.lineWidth = 6; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off); ctx.lineTo(q.x, q.y); ctx.stroke();
-        ctx.lineCap = 'butt'; noGlow();
+        const grad = ctx.createLinearGradient(u.x + ox, u.y + oy, q.x, q.y);
+        grad.addColorStop(0, hexA(ucol, 0.95)); grad.addColorStop(1, hexA(ucol, 0));
+        ctx.strokeStyle = grad; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(u.x + ox, u.y + oy); ctx.lineTo(q.x, q.y);
+        ctx.globalAlpha = 0.3; ctx.lineWidth = 13; ctx.stroke(); // soft glow around the tail
+        ctx.globalAlpha = 1; ctx.lineWidth = 6; ctx.stroke();
+        ctx.lineCap = 'butt';
       } else {
-        glow(tcol, 8);
         [5, 11, 17, 24, 32, 41].forEach((d, i) => {
           const q = behind(d + (u.id % 3) * 2);
           const jx = Math.sin(clock * 9 + i * 2 + u.id) * 3, jy = Math.cos(clock * 8 + i * 3 + u.id) * 3;
-          ctx.fillStyle = hexA(i % 2 ? '#ffffff' : tcol, 0.95 - i * 0.14);
+          ctx.fillStyle = hexA(i % 2 ? '#ffffff' : ucol, 0.95 - i * 0.14);
           ctx.beginPath(); ctx.arc(q.x + jx, q.y + jy, 3.4 - i * 0.4, 0, TAU); ctx.fill();
         });
-        noGlow();
       }
     }
-    ctx.save(); ctx.translate(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off);
-    const ucol = unitColor(u);
+    ctx.save(); ctx.translate(u.x + ox, u.y + oy);
     const col = u.hitT > 0 ? '#ffffff' : ucol;
-    if (u.heal > 0) {
+    if (u.heal > 0 && !lite) {
       ctx.beginPath(); ctx.arc(0, 0, u.healRange, 0, TAU); ctx.strokeStyle = hexA('#39ff88', 0.15); ctx.lineWidth = 1.5; ctx.stroke();
     }
     ctx.scale(sc, sc);
-    glow(col, 12); ctx.strokeStyle = col; ctx.fillStyle = hexA(ucol, 0.35); ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (u.key === 'sprinter') { ctx.rotate(ang); ctx.moveTo(u.r, 0); ctx.lineTo(-u.r, u.r * 0.8); ctx.lineTo(-u.r * 0.5, 0); ctx.lineTo(-u.r, -u.r * 0.8); ctx.closePath(); }
-    else if (u.key === 'bulwark') { ctx.rect(-u.r, -u.r, u.r * 2, u.r * 2); }
-    else if (u.key === 'phantom') { ctx.moveTo(u.r, 0); ctx.lineTo(0, u.r); ctx.lineTo(-u.r, 0); ctx.lineTo(0, -u.r); ctx.closePath(); }
-    else { ctx.arc(0, 0, u.r, 0, TAU); }
-    ctx.fill(); ctx.stroke();
-    if (u.key === 'sprinter') ctx.rotate(-ang);
-    if (u.key === 'medic') { ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.stroke(); }
+    const spr = unitSprite(u, col, ucol), half = u.r + 12;
+    if (u.key === 'sprinter') { ctx.rotate(ang); blit(spr, half); ctx.rotate(-ang); } else blit(spr, half);
+    ctx.lineWidth = 2;
     if (s.phaseT > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 5, 0, TAU); ctx.strokeStyle = '#39ff88'; ctx.stroke(); }
     if (u.shield > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 3, 0, TAU); ctx.strokeStyle = 'rgba(120,200,255,0.9)'; ctx.lineWidth = 1.5; ctx.stroke(); }
-    noGlow();
     if (u.hp < u.max) {
       ctx.fillStyle = '#220'; ctx.fillRect(-10, -u.r - 8, 20, 3);
       ctx.fillStyle = u.hp / u.max > 0.4 ? '#39ff88' : '#ff3355'; ctx.fillRect(-10, -u.r - 8, 20 * Math.max(0, u.hp / u.max), 3);
@@ -1316,24 +1394,27 @@
     }
   }
 
+  // Shots and blasts get a soft halo from a wider, faint stroke underneath, which is much cheaper than a canvas shadow.
+  function haloStroke(color, alpha, width) {
+    if (quality && !lite) { ctx.strokeStyle = hexA(color, alpha * 0.28); ctx.lineWidth = width * 3.2; ctx.stroke(); }
+    ctx.strokeStyle = hexA(color, alpha); ctx.lineWidth = width; ctx.stroke();
+  }
   function drawFx(s) {
     for (const f of s.fx) {
       const k = f.t / f.life;
       if (f.k === 'beam') {
-        glow(f.color, 12); ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = f.w + 1;
-        ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke(); noGlow();
+        ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); haloStroke(f.color, 1 - k, f.w + 1);
       } else if (f.k === 'ring') {
         const r = Math.max(0, f.r0 + (f.r1 - f.r0) * k);
-        glow(f.color, 10); ctx.strokeStyle = hexA(f.color, 0.8 * (1 - k)); ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.stroke(); noGlow();
+        ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); haloStroke(f.color, 0.8 * (1 - k), 2.5);
       } else if (f.k === 'burst') {
-        ctx.strokeStyle = hexA(f.color, 1 - k); ctx.lineWidth = 2.5; glow(f.color, 8);
+        ctx.beginPath();
         for (let i = 0; i < 8; i++) {
           const an = i * Math.PI / 4 + (f.x % 7), d = 4 + 22 * k;
-          ctx.beginPath(); ctx.moveTo(f.x + Math.cos(an) * d, f.y + Math.sin(an) * d);
-          ctx.lineTo(f.x + Math.cos(an) * (d + 6), f.y + Math.sin(an) * (d + 6)); ctx.stroke();
+          ctx.moveTo(f.x + Math.cos(an) * d, f.y + Math.sin(an) * d);
+          ctx.lineTo(f.x + Math.cos(an) * (d + 6), f.y + Math.sin(an) * (d + 6));
         }
-        noGlow();
+        haloStroke(f.color, 1 - k, 2.5);
       }
     }
   }
@@ -1346,11 +1427,10 @@
       const k = a / f.life;
       if (k >= 1) continue;
       if (f.k === 'ring') {
-        glow('#ffd84d', 14); ctx.strokeStyle = hexA('#ffd84d', 1 - k); ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.arc(f.x, f.y, Math.max(0, 10 + (f.r1 - 10) * k), 0, TAU); ctx.stroke(); noGlow();
+        ctx.beginPath(); ctx.arc(f.x, f.y, Math.max(0, 10 + (f.r1 - 10) * k), 0, TAU); haloStroke('#ffd84d', 1 - k, 4);
       } else {
-        glow('#ff9a3d', 8); ctx.fillStyle = hexA('#ffcf6b', 1 - k);
-        ctx.beginPath(); ctx.arc(f.x + f.vx * a, f.y + f.vy * a, 3 * (1 - k) + 0.5, 0, TAU); ctx.fill(); noGlow();
+        ctx.fillStyle = hexA('#ffcf6b', 1 - k);
+        ctx.beginPath(); ctx.arc(f.x + f.vx * a, f.y + f.vy * a, 3 * (1 - k) + 0.5, 0, TAU); ctx.fill();
       }
     }
     vfx = vfx.filter((f) => f.t - f.delay < f.life);
@@ -1372,40 +1452,38 @@
   function render(time, dt) {
     const s = battle;
     const base = pixelRatio * dispScale;
+    let t = performance.now();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(staticLayer(s), 0, 0);
+    sec('static', t);
     ctx.setTransform(base, 0, 0, base, 0, 0);
-    ctx.drawImage(bgCanvas, 0, 0);
     // scanline sweep
-    const sy = reduceMotion ? -100 : (time * 60) % (lh + 100) - 50;
-    const sg = ctx.createLinearGradient(0, sy - 30, 0, sy);
-    sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
-    ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
-
-    drawFloaters(dt);
+    if (!reduceMotion && !lite) {
+      const sy = (time * 60) % (lh + 100) - 50;
+      const sg = ctx.createLinearGradient(0, sy - 30, 0, sy);
+      sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
+      ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
+    }
     // world space: landscape as-is, portrait transposed (x,y)->(y,x) so the road runs top to bottom
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
     const sc = spriteScale();
-    drawPath(s.lv, time);
-    const p0 = s.lv.paths[0].pts[0];
-    glow('#00f0ff', 16); ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(8, p0.y - 24); ctx.lineTo(8, p0.y + 24); ctx.stroke(); noGlow();
-    s.towers.forEach((t) => drawTower(t, time, sc));
-    drawCastle(s);
-    s.units.forEach((u) => drawUnit(u, s, sc));
-    drawFx(s);
-    drawVfx(dt);
+    t = performance.now(); drawPath(s.lv, time); sec('path', t);
+    t = performance.now(); s.towers.forEach((tw) => drawTower(tw, time, sc)); sec('towers', t);
+    t = performance.now(); drawCastle(s); sec('castle', t);
+    t = performance.now(); s.units.forEach((u) => drawUnit(u, s, sc)); sec('units', t);
+    t = performance.now(); drawFx(s); drawVfx(dt); sec('fx', t);
+    ctx.setTransform(base, 0, 0, base, 0, 0);
+    drawFloaters(dt);
     // a coloured frame while an ability is running: green Phase Shift, blue EMP Burst, gold Rally
     const frames = [[s.phaseT, 'rgba(57,255,136,0.6)'], [s.empT, 'rgba(77,141,255,0.7)'], [s.rallyT, 'rgba(255,216,77,0.7)']].filter((f) => f[0] > 0);
-    if (frames.length) {
-      ctx.setTransform(base, 0, 0, base, 0, 0);
-      frames.forEach((f, i) => { ctx.strokeStyle = f[1]; ctx.lineWidth = 6; ctx.strokeRect(3 + i * 7, 3 + i * 7, lw - 6 - i * 14, lh - 6 - i * 14); });
-    }
+    frames.forEach((f, i) => { ctx.strokeStyle = f[1]; ctx.lineWidth = 6; ctx.strokeRect(3 + i * 7, 3 + i * 7, lw - 6 - i * 14, lh - 6 - i * 14); });
   }
 
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---------- Main loop ----------
   let vibT = 0;
-  let hitSfxT = 0, killSfxT = 0, spawnSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
+  let hitSfxT = 0, killSfxT = 0, spawnSfxT = 0, clock = 0;
   // Vibration is a setting (on by default) and quietly does nothing where the device cannot do it.
   function vibrate(pattern) {
     if (settings.vibrate === false || !navigator.vibrate) return;
@@ -1447,45 +1525,76 @@
   }
 
   let lastHud = '';
+  // The HUD only touches the page when a value changes, so the browser does not redo layout every frame.
+  const hudCache = new Map();
+  function hudSet(el, prop, v) {
+    const k = el.id + '|' + prop;
+    if (hudCache.get(k) === v) return;
+    hudCache.set(k, v);
+    if (prop === 'text') el.textContent = v; else if (prop === 'width') el.style.width = v; else el.classList.toggle(prop, v);
+  }
+  let unitBtns = [], abilityBtns = [];
   function updateHud() {
     const s = battle;
     const left = Math.max(0, Math.ceil(s.limit - s.t));
-    $('hud-time').textContent = left;
-    $('hud-time').classList.toggle('low', left <= 10);
+    hudSet($('hud-time'), 'text', String(left));
+    hudSet($('hud-time'), 'low', left <= 10);
     const pct = Math.max(0, s.castle.hp / s.castle.max);
-    $('hud-hp').style.width = (pct * 100).toFixed(1) + '%';
+    hudSet($('hud-hp'), 'width', (pct * 100).toFixed(1) + '%');
     const rule = s.castle.rule;
     let ruleTxt = '';
     if (rule === 'shield') ruleTxt = s.castle.shielded ? ' · SHIELD UP' : ' · SHIELD IN ' + Math.max(1, Math.ceil(10 - (s.t % 14))) + 's';
     else if (rule === 'overcharge') ruleTxt = s.castle.hp < s.castle.max * 0.5 ? ' · OVERCHARGED' : ' · OVERCHARGE <50%';
     else if (rule === 'repair') ruleTxt = ' · SELF-REPAIR';
-    $('hud-hp-text').textContent = Math.ceil(s.castle.hp) + ' / ' + s.castle.max + ruleTxt;
-    $('coins').textContent = s.coins;
-    $('units-alive').textContent = s.units.length ? s.units.length + ' out' : '';
-    const key = s.coins + '|' + Object.keys(s.stats.unit).length;
+    hudSet($('hud-hp-text'), 'text', Math.ceil(s.castle.hp) + ' / ' + s.castle.max + ruleTxt);
+    hudSet($('coins'), 'text', String(s.coins));
+    hudSet($('units-alive'), 'text', s.units.length ? s.units.length + ' out' : '');
+    if (!unitBtns.length || !unitBtns[0].isConnected) { unitBtns = [...document.querySelectorAll('.unit-btn')]; lastHud = ''; }
+    const nudge = level === 1 && !s.units.length && s.t < 25;
+    const key = s.coins + '|' + nudge + '|' + unitBtns.length;
     if (key !== lastHud) {
       lastHud = key;
-      document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost));
+      unitBtns.forEach((b) => {
+        const cost = E.UNITS[b.dataset.unit].cost;
+        b.classList.toggle('poor', s.coins < cost);
+        b.classList.toggle('hint', nudge && s.coins >= cost);
+      });
     }
     updateCoach();
-    const nudge = level === 1 && !s.units.length && s.t < 25;
-    document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('hint', nudge && s.coins >= E.UNITS[b.dataset.unit].cost));
+    if (!abilityBtns.length || !abilityBtns[0].isConnected) {
+      abilityBtns = [...document.querySelectorAll('#abilities [data-ab]')].map((b) => ({ b, fill: b.querySelector('.fill'), lbl: b.querySelector('.lbl'), last: '' }));
+    }
     const st = E.abilityState(s);
-    document.querySelectorAll('#abilities [data-ab]').forEach((b) => {
-      const a = b.dataset.ab, x = st[a], info = ABILITY_INFO[a];
-      b.querySelector('.fill').style.width = ((1 - x.cd / x.max) * 100) + '%';
-      b.classList.toggle('ready', x.cd <= 0);
-      b.querySelector('.lbl').textContent = x.active ? 'ACTIVE!' : (x.cd > 0 ? info.label + ' ' + Math.ceil(x.cd) + 's' : info.label);
+    abilityBtns.forEach((o) => {
+      const a = o.b.dataset.ab, x = st[a], info = ABILITY_INFO[a];
+      const w = Math.round((1 - x.cd / x.max) * 100) + '%';
+      const txt = x.active ? 'ACTIVE!' : (x.cd > 0 ? info.label + ' ' + Math.ceil(x.cd) + 's' : info.label);
+      const sig = w + '|' + txt + '|' + (x.cd <= 0);
+      if (sig === o.last) return;
+      o.last = sig;
+      o.fill.style.width = w;
+      o.b.classList.toggle('ready', x.cd <= 0);
+      o.lbl.textContent = txt;
     });
   }
 
   // Drop glow effects and resolution if the device cannot keep up.
-  function adaptQuality(rawDt) {
-    if (!quality) return;
-    if (rawDt > 0.034) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
-    if (slowFrames > 90) { quality = 0; slowFrames = 0; fitCanvas(); }
+  // Keep the frame rate up on slow phones. The average frame time is tracked; when it stays above
+  // 30 ms (under about 33 fps) the glow and high-DPI canvas are dropped, and if it stays above 40 ms
+  // trails, the scanline and healing circles go too. A short settling time after a level starts is ignored.
+  let frameAvg = 16, slowRun = 0, qualityLocked = false;
+  function adaptQuality(rawDt, runT) {
+    if (qualityLocked || runT < 1.5 || rawDt > 0.25) return; // ignore start-up and tab-switch pauses
+    frameAvg += (rawDt * 1000 - frameAvg) * 0.08;
+    const limit = quality ? 30 : 40;
+    if (lite || frameAvg < limit) { slowRun = 0; return; }
+    if (++slowRun < 40) return;
+    slowRun = 0; frameAvg = 20;
+    if (quality) { quality = 0; fitCanvas(); } else lite = true;
   }
 
+  const PERF = { step: 0, render: 0, frames: 0, sec: {} };
+  const sec = (k, t) => { PERF.sec[k] = (PERF.sec[k] || 0) + performance.now() - t; };
   function frame(now) {
     requestAnimationFrame(frame);
     if (!battle || !$('screen-battle').classList.contains('active')) return;
@@ -1498,13 +1607,17 @@
     if (!ready && !paused && battle.status === 'run') {
       // At 2x and 4x the simulation runs several small steps per frame, so fights play out exactly as at 1x, only faster.
       let left = dt * currentSpeed();
+      const tS = performance.now();
       while (left > 1e-6 && battle.status === 'run') { const h = Math.min(left, 1 / 30); E.step(battle, h); left -= h; }
+      PERF.step += performance.now() - tS;
       processEvents(battle);
       if (shake > 0) shake -= dt;
-      adaptQuality(raw);
+      adaptQuality(raw, battle.t / currentSpeed());
       if (battle.status !== 'run') setTimeout(finish, battle.status === 'win' ? 1100 : 600);
     }
+    const tR = performance.now();
     render(clock, paused || ready ? 0 : dt);
+    PERF.render += performance.now() - tR; PERF.frames++;
     updateHud();
   }
   requestAnimationFrame(frame);
@@ -1524,5 +1637,5 @@
 
   // For testing / debugging from the console.
   const debugOk = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]debug\b/.test(location.search);
-  if (debugOk) window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
+  if (debugOk) window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; }, PERF, get quality() { return quality; }, set quality(q) { qualityLocked = q !== null; if (q !== null) { quality = q > 0 ? 1 : 0; lite = q < 0; } fitCanvas(); }, get lite() { return lite; } };
 })();
