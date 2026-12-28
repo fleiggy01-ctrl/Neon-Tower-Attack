@@ -19,14 +19,29 @@ function counts(frac, units, N) {
   return c;
 }
 
-function simulate(L, cnt, units, skills, delay) {
+// Which road each unit takes on a level with a fork. 'A'/'B': all down one road, 'S': alternate roads,
+// 'F': each unit type takes the road whose towers it resists (the Medic goes with the biggest group).
+function laneFor(L, plan, key, index, cnt) {
+  if (plan === 'B') return 1;
+  if (plan === 'S') return index % 2;
+  if (plan === 'F') {
+    const fit = E.laneFit(L);
+    if (key !== 'medic') return fit[key];
+    const main = Object.keys(cnt).filter((k) => k !== 'medic' && cnt[k] > 0).sort((a, b) => cnt[b] * E.UNITS[b].cost - cnt[a] * E.UNITS[a].cost)[0];
+    return main ? fit[main] : 0;
+  }
+  return 0;
+}
+
+function simulate(L, cnt, units, skills, delay, plan) {
   const spent = units.reduce((a, k) => a + cnt[k] * E.UNITS[k].cost, 0);
   const s = E.newBattle(L, skills || (process.env.BASE ? {} : E.profileSkills(L)), 999, { coins: spent, rng: () => 0.5 });
   const queue = [];
-  ORDER.forEach((k) => { for (let i = 0; i < (cnt[k] || 0); i++) queue.push(k); });
+  let qi = 0;
+  ORDER.forEach((k) => { for (let i = 0; i < (cnt[k] || 0); i++) queue.push({ k, lane: laneFor(L, plan, k, qi++, cnt) }); });
   let next = delay || 0;
   while (s.status === 'run') {
-    while (queue.length && s.t >= next) { E.spawn(s, queue.shift()); next += SEND_INTERVAL; }
+    while (queue.length && s.t >= next) { const q = queue.shift(); E.spawn(s, q.k, q.lane); next += SEND_INTERVAL; }
     if (!queue.length && s.coins >= 0 && !s.units.length) break;
     // active abilities (only when the skills include them): use each as soon as it is ready and a group is under fire
     if (skills && (skills.emp || skills.rally || skills.aegis) && s.units.length >= 6) {
@@ -52,19 +67,22 @@ function compositions(units, step) {
 
 function solve(L, units) {
   const comps = compositions(units, units.length > 3 ? 0.25 : 0.2);
-  let best = Infinity, bestComp = null;
-  const wins = (N, f) => simulateBest(L, counts(f, units, N), units);
-  for (const f of comps) {
-    if (isFinite(best)) {
-      if (!wins(best - 1, f)) continue; // cannot beat the current best
+  const plans = E.makeLevel(L).fork ? ['A', 'B', 'S', 'F'] : ['A'];
+  let best = Infinity, bestComp = null, bestPlan = 'A';
+  for (const plan of plans) {
+    const wins = (N, f) => simulateBest(L, counts(f, units, N), units, null, plan);
+    for (const f of comps) {
+      if (isFinite(best)) {
+        if (!wins(best - 1, f)) continue; // cannot beat the current best
+      }
+      // bracket then binary search
+      let hi = isFinite(best) ? best - 1 : 6, lo = 1;
+      if (!isFinite(best)) { while (hi < 6000 && !wins(hi, f)) { lo = hi; hi *= 2; } if (hi >= 6000) continue; }
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (wins(mid, f)) hi = mid; else lo = mid; }
+      if (hi < best) { best = hi; bestComp = f; bestPlan = plan; }
     }
-    // bracket then binary search
-    let hi = isFinite(best) ? best - 1 : 6, lo = 1;
-    if (!isFinite(best)) { while (hi < 6000 && !wins(hi, f)) { lo = hi; hi *= 2; } if (hi >= 6000) continue; }
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (wins(mid, f)) hi = mid; else lo = mid; }
-    if (hi < best) { best = hi; bestComp = f; }
   }
-  return { N: best, comp: bestComp };
+  return { N: best, comp: bestComp, plan: bestPlan };
 }
 
 // "p25,b75": share of the coins spent on each unit (s sprinter, p phantom, b bulwark, m medic)
@@ -75,14 +93,14 @@ function mixString(comp) {
 
 function availFor(L) { return E.UNIT_ORDER.filter((k) => E.UNLOCK_LEVEL[k] <= L); }
 
-const simulateWith = (L, skills, cnt, units) => simulate(L, cnt, units, skills);
+const simulateWith = (L, skills, cnt, units, plan) => simulate(L, cnt, units, skills, 0, plan);
 // Shield Phase bosses punish a badly timed wave, so the solver (like a player watching the countdown) may wait before sending.
 const DELAYS = [0, 3, 6, 9, 12];
-function simulateBest(L, cnt, units, skills) {
+function simulateBest(L, cnt, units, skills, plan) {
   const delays = E.makeLevel(L).bossRule === 'shield' ? DELAYS : [0];
-  return delays.some((d) => simulate(L, cnt, units, skills, d));
+  return delays.some((d) => simulate(L, cnt, units, skills, d, plan));
 }
-module.exports = { solve, simulate, simulateBest, simulateWith, counts, availFor };
+module.exports = { laneFor, solve, simulate, simulateBest, simulateWith, counts, availFor };
 if (require.main !== module) return;
 
 const mode = process.argv[2] || 'analyze';
@@ -111,7 +129,7 @@ if (mode === 'analyze') {
   // prints "level coins" lines; merge with: node test/solve.js write < lines.txt
   for (let L = FROM; L <= MAX; L++) {
     const r = solve(L, availFor(L));
-    console.log(L, r.N, mixString(r.comp));
+    console.log(L, r.N, mixString(r.comp) + (E.makeLevel(L).fork ? ';' + r.plan : ''));
   }
 } else if (mode === 'write') {
   const table = [null], mixes = [null];

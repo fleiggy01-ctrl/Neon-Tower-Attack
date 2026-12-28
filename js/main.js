@@ -375,7 +375,8 @@
       const newTxt = newU ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:${E.UNITS[newU].color}">NEW: ${E.UNITS[newU].name.toUpperCase()}</text>` : '';
       const speedKey = Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === i);
       const speedLbl = speedKey ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:#39ff88">UNLOCKS ${speedKey}x SPEED</text>` : '';
-      const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt + speedLbl;
+      const forkLbl = E.makeLevel(i).fork && !newU && !speedKey ? `<text class="lbl" y="40" style="fill:#b5f2ff">TWO ROADS</text>` : '';
+      const label = (kind === 'boss' ? `<text class="lbl" y="52">BOSS</text>` : kind === 'mini' ? `<text class="lbl" y="44">MINI BOSS</text>` : '') + newTxt + speedLbl + forkLbl;
       const extra = i === save.unlocked
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
       s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
@@ -683,8 +684,11 @@
     $('ov-result').classList.add('hidden');
     $('ov-pause').classList.add('hidden');
     $('coach').classList.add('hidden');
+    laneChoice = 'A';
+    laneCounter = 0;
     buildUnitBar();
     buildAbilities();
+    refreshLaneButtons();
     refreshSpeedButton();
     bgCanvas = makeBackground(kind, L);
     fitCanvas();
@@ -703,10 +707,24 @@
     const exactTxt = mix.map(([k, pct]) => `<b style="color:${E.UNITS[k].color}">${pct}% ${E.UNITS[k].name}</b>`).join(', ');
     const rankTxt = mix.slice().sort((x, y) => y[1] - x[1]).map(([k]) => colored(k)).join(', ');
     const special = runMode.type !== 'campaign';
+    // Levels where the road forks: say so, describe each road, and (like the unit hint) say which road to use.
+    let forkTxt = '', planTxt = '';
+    if (lv.fork) {
+      const pal = palFor(lv.kind, level);
+      const laneChips = lv.lanes.map((ln, i) => {
+        const bits = TOWER_ORDER.filter((t) => ln.counts[t]).map((t) => `${ln.counts[t]} ${E.TOWERS[t].name}`).join(', ');
+        return `<span class="chip" style="--c:rgb(${pal[i]})">Road ${i ? 'B' : 'A'}: ${bits}</span>`;
+      }).join('');
+      forkTxt = `<p style="color:#b5f2ff"><b>The road splits in two.</b> Choose the road for your units with the buttons on the battlefield. Each road has its own towers.</p><div class="chips">${laneChips}</div>`;
+      const plan = E.recommendedPlan(level), fit = E.laneFit(level);
+      if (plan === 'A' || plan === 'B') planTxt = `<br>Send everything down <b>road ${plan}</b>.`;
+      else if (plan === 'S') planTxt = '<br>Split your units evenly between both roads (the <b>Both</b> button).';
+      else planTxt = '<br>' + mix.filter(([k]) => k !== 'medic').map(([k]) => `${colored(k)} on road ${fit[k] ? 'B' : 'A'}`).join(', ') + (mix.some(([k]) => k === 'medic') ? '. Medics go with your biggest group.' : '.');
+    }
     // The hint gets vaguer as you climb: exact split, then a ranking, then only on request.
     let hintBlock;
-    if (!special && level < 10) hintBlock = `<p>Best way to spend your coins: ${exactTxt}. When the coins are gone you cannot send more.</p>`;
-    else if (special || level < 30) hintBlock = `<p>Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.</p>`;
+    if (!special && level < 10) hintBlock = `<p>Best way to spend your coins: ${exactTxt}.${planTxt} When the coins are gone you cannot send more.</p>`;
+    else if (special || level < 30) hintBlock = `<p>Units that work best here, strongest first: ${rankTxt}.${planTxt} When the coins are gone you cannot send more.</p>`;
     else hintBlock = `<p id="hint-box">When the coins are gone you cannot send more. <button id="btn-hint" class="btn ghost tiny">Show hint</button></p>`;
     const fresh = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === level);
     const newUnitTxt = fresh && !special ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
@@ -731,6 +749,7 @@
     ].filter(Boolean).map((t) => `<p style="color:#b5f2ff">${t}</p>`).join('');
     $('ov-ready').innerHTML = `${worldLine}<h2>${title}</h2>
       <div class="chips">${chips}</div>
+      ${forkTxt}
       <p>Castle health <b>${battle.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
       ${modeTxt}
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
@@ -749,7 +768,7 @@
     if ($('btn-hint')) {
       $('btn-hint').onclick = () => {
         hintShown = true;
-        $('hint-box').innerHTML = `Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.`;
+        $('hint-box').innerHTML = `Units that work best here, strongest first: ${rankTxt}.${planTxt} When the coins are gone you cannot send more.`;
         markRecommended(mix);
       };
     }
@@ -814,9 +833,38 @@
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => $('unit-bar').addEventListener(ev, stopHold));
   window.addEventListener('blur', stopHold);
+  // On a level where the road forks: which road new units take ('A', 'B', or 'S' to alternate).
+  let laneChoice = 'A', laneCounter = 0;
+  function currentLane() {
+    if (!battle || !battle.lv.fork) return 0;
+    if (laneChoice === 'B') return 1;
+    if (laneChoice === 'S') return laneCounter++ % 2;
+    return 0;
+  }
+  function refreshLaneButtons() {
+    const box = $('lanes');
+    if (!battle || !battle.lv.fork) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    const pal = palFor(battle.lv.kind, battle.L);
+    const col = ['rgb(' + pal[0] + ')', 'rgb(' + pal[1] + ')'];
+    box.innerHTML = [['A', 'Road A', col[0]], ['B', 'Road B', col[1]], ['S', 'Both', '#d8f6ff']].map(([k, label, c]) =>
+      `<button class="lane-btn ${laneChoice === k ? 'on' : ''}" data-lane="${k}" style="--c:${c}">${label}</button>`).join('');
+  }
+  $('lanes').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-lane]');
+    if (!b) return;
+    e.preventDefault();
+    laneChoice = b.dataset.lane;
+    refreshLaneButtons();
+  });
+  function cycleLane() {
+    if (!battle || !battle.lv.fork) return;
+    laneChoice = { A: 'B', B: 'S', S: 'A' }[laneChoice];
+    refreshLaneButtons();
+  }
   function trySpawn(key) {
     if (!battle || ready || paused || battle.status !== 'run') return;
-    if (!E.spawn(battle, key)) M.sfx('deny');
+    if (!E.spawn(battle, key, currentLane())) M.sfx('deny');
   }
   // Active abilities (Phase Shift, EMP Burst, Rally, Aegis): one button each, shown once unlocked.
   const ABILITY_INFO = {
@@ -856,6 +904,7 @@
     if (ABILITY_KEYS[e.key.toLowerCase()]) { e.preventDefault(); tryAbility(ABILITY_KEYS[e.key.toLowerCase()]); return; }
     if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { setPaused(!paused); return; }
     if (e.key === 'f' || e.key === 'F') { cycleSpeed(); return; }
+    if (e.key === 'l' || e.key === 'L') { cycleLane(); return; }
     if (e.key === 'm' || e.key === 'M') { setMuted(!M.muted); return; }
     const k = E.UNIT_ORDER.find((x) => E.UNITS[x].key === e.key);
     if (k && battle.stats.unit[k].unlocked) trySpawn(k);
@@ -1044,19 +1093,35 @@
   function spriteScale() { return Math.max(1, Math.min(1.7, 0.85 / dispScale)); }
 
   function drawPath(lv, time) {
-    const pts = lv.path.pts;
     const roadRgb = cosOf('roads', styleOf().road).rgb;
-    const a = roadRgb || palFor(lv.kind, lv.L)[0];
+    const pal = palFor(lv.kind, lv.L);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    glow(`rgb(${a})`, 14);
-    ctx.strokeStyle = `rgba(${a},0.85)`; ctx.lineWidth = 36; ctx.stroke();
-    noGlow();
-    ctx.strokeStyle = '#080620'; ctx.lineWidth = 31; ctx.stroke();
-    ctx.setLineDash([10, 18]); ctx.lineDashOffset = -time * 40;
-    ctx.strokeStyle = `rgba(${a},0.5)`; ctx.lineWidth = 2; ctx.stroke();
-    ctx.setLineDash([]);
+    lv.paths.forEach((pth, lane) => {
+      const pts = pth.pts;
+      // on a fork the second road gets the second colour, so the two are easy to tell apart
+      const a = lane === 0 ? (roadRgb || pal[0]) : (lv.kind === 'normal' ? pal[1] : pal[1]);
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      glow(`rgb(${a})`, 14);
+      ctx.strokeStyle = `rgba(${a},0.85)`; ctx.lineWidth = 36; ctx.stroke();
+      noGlow();
+      ctx.strokeStyle = '#080620'; ctx.lineWidth = 31; ctx.stroke();
+      ctx.setLineDash([10, 18]); ctx.lineDashOffset = -time * 40;
+      ctx.strokeStyle = `rgba(${a},0.5)`; ctx.lineWidth = 2; ctx.stroke();
+      ctx.setLineDash([]);
+    });
+    if (lv.fork) {
+      // road letters, drawn upright
+      lv.paths.forEach((pth, lane) => {
+        const p = E.posAt(pth, pth.len * 0.3);
+        const a = lane === 0 ? (roadRgb || pal[0]) : pal[1];
+        ctx.save(); ctx.translate(p.x, p.y);
+        if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
+        ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = `rgb(${a})`; ctx.fillText(lane === 0 ? 'A' : 'B', 0, 0);
+        ctx.restore();
+      });
+    }
   }
 
   function drawTower(t, time, sc) {
@@ -1098,14 +1163,15 @@
   }
 
   function drawUnit(u, s, sc) {
-    const nxt = E.posAt(s.lv.path, u.s + 3);
+    const lanePath = s.lv.paths[u.lane || 0];
+    const nxt = E.posAt(lanePath, u.s + 3);
     const ang = Math.atan2(nxt.y - u.y, nxt.x - u.x);
     // Units sent together would sit on top of each other, so each one gets a small, fixed sideways offset.
     const off = ((u.id * 37) % 17) - 8;
     const trail = styleOf().trail;
     if (trail !== 'none' && u.s > 4) {
       const tcol = unitColor(u);
-      const behind = (d) => { const q = E.posAt(s.lv.path, Math.max(0, u.s - d)); return { x: q.x - Math.sin(ang) * off, y: q.y + Math.cos(ang) * off }; };
+      const behind = (d) => { const q = E.posAt(lanePath, Math.max(0, u.s - d)); return { x: q.x - Math.sin(ang) * off, y: q.y + Math.cos(ang) * off }; };
       if (trail === 'comet') {
         const q = behind(60);
         const grad = ctx.createLinearGradient(u.x, u.y, q.x, q.y);
@@ -1250,7 +1316,7 @@
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
     const sc = spriteScale();
     drawPath(s.lv, time);
-    const p0 = s.lv.path.pts[0];
+    const p0 = s.lv.paths[0].pts[0];
     glow('#00f0ff', 16); ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(8, p0.y - 24); ctx.lineTo(8, p0.y + 24); ctx.stroke(); noGlow();
     s.towers.forEach((t) => drawTower(t, time, sc));
