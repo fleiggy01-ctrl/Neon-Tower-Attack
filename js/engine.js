@@ -5,9 +5,9 @@
   const W = 960, H = 540;
   const TIME_LIMITS = { normal: 90, mini: 100, boss: 150 };
   // Difficulty growth per level. Units grow 12% per upgrade level, so towers and castles grow too.
-  const TOWER_GROWTH = 1.07, CASTLE_GROWTH = 1.05, GROWTH_CAP_LEVEL = 50;
-  // exponential up to the cap level, then 1.5% of the cap value per level (unit upgrades stop compounding around there too)
-  const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * (1 + 0.015 * (L - GROWTH_CAP_LEVEL)));
+  const TOWER_GROWTH = 1.05, CASTLE_GROWTH = 1.035, GROWTH_CAP_LEVEL = 50;
+  // exponential up to the cap level, then slower (2.5% a level) because the upgrade costs make late levels of a skill expensive
+  const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * Math.pow(1.025, L - GROWTH_CAP_LEVEL));
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
   // Hidden budget: coins that beat the level for a player on the expected upgrade path, plus 3%.
   const BUDGET_MARGIN = 1.03;
@@ -44,11 +44,11 @@
   // ---------- Skill tree ----------
   // Every skill has a benefit score `b`: the percent it raises the player's effective strength per level
   // (measured with test/benefit.js, estimated where a skill is a chance or a one-off). Shard cost follows the benefit,
-  // so every skill gives about the same gain per shard at its first level, and later levels cost a little more:
-  //   cost(level) = round(b * COST_PER_POINT * (1 + COST_GROWTH * level)), at least 1
+  // so every skill gives about the same gain per shard at its first level. Each level then costs more than the one before (3.4x at level 10, 8x at level 20, 15x at level 29), which makes a fresh skill a better buy than the tenth level of an old one:
+  //   cost(level) = round(b * COST_PER_POINT * (1 + COST_RAMP * level + COST_CURVE * level^2)), at least 1
   const STAT_STEP = 1.12; // hull, power and healing grow 12% per level, compounding
-  const COST_PER_POINT = 0.5, COST_GROWTH = 0.06;
-  const costOf = (b) => (l) => Math.max(1, Math.round(b * COST_PER_POINT * (1 + COST_GROWTH * l)));
+  const COST_PER_POINT = 0.5, COST_RAMP = 0.12, COST_CURVE = 0.012;
+  const costOf = (b) => (l) => Math.max(1, Math.round(b * COST_PER_POINT * (1 + COST_RAMP * l + COST_CURVE * l * l)));
   const SK = (id, branch, name, desc, max, b, extra) => Object.assign({ id, branch, name, desc, max, b, cost: costOf(b) }, extra || {});
   const SKILLS = [
     // Economy: extra starting coins on top of the hidden level budget

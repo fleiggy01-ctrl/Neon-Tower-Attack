@@ -341,12 +341,14 @@
     const c = BRANCH_COLOR[s.branch];
     const d = $('detail');
     d.style.setProperty('--c', c);
+    const ahead = [1, 2, 3].map((i) => (lvl + i < s.max ? s.cost(lvl + i) : null)).filter((c) => c !== null);
+    const nextTxt = cost !== null && ahead.length ? ` Next levels: ${ahead.join(', ')} shards.` : '';
     const reqTxt = !open ? `<p class="req">${lockWhy}</p>` : '';
     let btn;
     if (cost === null) btn = `<button class="buy" disabled><span>MAXED</span></button>`;
     else if (!open) btn = `<button class="buy" disabled><span>LOCKED</span></button>`;
     else btn = `<button class="buy" data-buy="${s.id}" ${afford ? '' : 'disabled'}><span>UPGRADE</span><span class="c"><i class="gem"></i>${cost}</span></button>`;
-    d.innerHTML = `<h4>${s.name}</h4><p>${s.desc}<br><span style="opacity:.7">Worth about ${s.b}% more strength per level.</span></p>${reqTxt}${btn}` +
+    d.innerHTML = `<h4>${s.name}</h4><p>${s.desc}<br><span style="opacity:.7">Worth about ${s.b}% more strength per level.${nextTxt}</span></p>${reqTxt}${btn}` +
       `<div class="bar"><i style="width:${(lvl / s.max * 100).toFixed(0)}%"></i></div>`;
   }
   $('tree').addEventListener('click', (e) => {
