@@ -830,7 +830,7 @@
       ${assist > 0 && !special ? `<p style="color:#39ff88">Assist: after several losses you get +${Math.round(assist * 100)}% extra coins on this level.</p>` : ''}
       ${level >= 3 && save.shards >= 3 && !special ? `<p style="color:#ffd84d">You have ${save.shards} unspent shards. Later levels cannot be won without upgrades.</p>` : ''}
       ${hintBlock}
-      <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
+      <div class="row start-row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
     $('btn-start').onclick = beginBattle;
     $('btn-back').onclick = () => goMenu('road');
