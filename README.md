@@ -50,3 +50,6 @@ When a unit unlocks (Phantom 6, Medic 12, Bulwark 18) you get a one-time trainin
 - GitHub Actions (`.github/workflows/test.yml`) runs the syntax check, `node test/sim.js` and a check that every file the page and service worker use exists, on every push and pull request.
 - `node test/sim.js` checks time limits, the boss schedule, the coin budget rules, unit unlocks and that the stored requirements match the solver (about 15 seconds).
 - `node test/solve.js analyze FROM TO` shows how many coins each level needs with all units and without each one, which is how the unit unlock levels were chosen.
+
+## License
+Copyright (c) 2026 fleiggy01-ctrl. All rights reserved. See `LICENSE`. The source is visible for reference, but it may not be copied, modified or redistributed without written permission.
