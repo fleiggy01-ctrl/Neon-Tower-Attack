@@ -1,0 +1,6 @@
+# Android signing keys must never be committed
+*.jks
+*.keystore
+android/build/
+*.aab
+*.apk
