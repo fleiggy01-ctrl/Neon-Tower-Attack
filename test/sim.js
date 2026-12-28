@@ -91,6 +91,11 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
     }
     assert(Math.abs(k.cost(0) - Math.max(1, k.b * target)) <= 0.5 + 1e-9, `${k.id} first level costs about b * ${target}`);
   });
+  // upgrading one skill gets steadily dearer, which pushes players to spread out over the tree
+  E.SKILLS.filter((k) => k.max >= 10 && k.b >= 5).forEach((k) => {
+    assert(k.cost(9) >= 2.5 * k.cost(0) - 1, `${k.id} level 10 costs at least 2.5x level 1`);
+    for (let l = 1; l < k.max; l++) assert(k.cost(l) >= k.cost(l - 1), `${k.id} cost rises with level`);
+  });
   // cheap and expensive skills agree: shards per point of benefit within 2x at the first level (rounding aside)
   const ratios = E.SKILLS.filter((k) => k.b >= 5).map((k) => k.cost(0) / k.b);
   assert(Math.max(...ratios) / Math.min(...ratios) < 1.5, 'cost per benefit point is even across the big skills');
