@@ -13,11 +13,11 @@ Open `index.html` in a browser (no build step, no dependencies). To test install
 - Every level gives you a fixed number of coins. Nothing generates over time, so plan how to spend them. Tap a unit button to send one unit, or hold it to keep sending (about 10 per second, keys `1`-`4` on a keyboard).
 - Towers shoot one unit at a time, so send groups. Slow units should go first so everyone arrives together.
 - If every unit is lost and you have no coins left, the level is lost.
-- Units unlock when you reach the level where they pay off: Sprinter (1), Phantom (6), Bulwark (9), Medic (20). Their upgrades open in the Skills tab at the same moment.
+- Units unlock when you reach the level where they pay off: Sprinter (1), Phantom (6), Medic (12), Bulwark (18). Their upgrades open in the Skills tab at the same moment.
 - Unit counters: Sprinter resists Cannon (weak to Pulse), Phantom resists Pulse (weak to Laser), Bulwark resists Laser (weak to Cannon), Medic heals nearby units.
 - Time limits: 90s normal, 100s mini boss (levels 5, 15, 25...), 150s boss (levels 10, 20, 30...).
 - Levels sit on a winding road map: tap the glowing node. Each level unlocks after beating the previous one. Wins (and, in smaller amounts, losses) pay shards for the Skills tab.
-- Skills tab: tap a node, then Upgrade. War Chest, Pocket Change and Free Deploy add coins on top of the starting budget. Unit hull, power and plating, Overdrive and the Phase Shift ability (`Space`) make units stronger.
+- Skills tab: tap a node, then Upgrade. Every unit has hull, power, plating and two special upgrades (Sprinter: Sprint, Twin Spawn; Phantom: Evasion, Swift; Bulwark: Ablative Armor, Charge; Medic: Nano Repair for faster healing, Triage to focus it on the most hurt unit, Barrier to shield units that reach it, and Heal Field for range). Economy adds starting coins (War Chest, Pocket Change), free or refunded units (Free Deploy, Salvage) and more shards (Shard Magnet). Tactics has Overdrive and the Phase Shift ability (`Space`).
 - Music is generated live with Web Audio from original patterns: calm and slow in menus, fast during levels (faster still on boss levels).
 
 ## Difficulty and the hidden coin budget
@@ -31,6 +31,9 @@ Failed levels still pay shards: 15% to 40% of the first-clear reward, more the c
 node test/solve.js part 1 100 > levels.txt      # slow; run level ranges in parallel and join the files
 node test/solve.js write < levels.txt
 ```
+
+## Skill costs follow benefit
+Each skill has a benefit score `b` in `js/engine.js`: the percent it raises your strength per level. `node test/benefit.js` measures it with the solver for the unit skills (hull about 8.5%, power about 5%, plating, speed and the specials 2% to 3%). Medic upgrades are measured with a small share of Medics in the army, since a larger share already keeps every unit alive and hides what the upgrades do. Chance based skills are estimated. The first level of every skill costs `b x 0.5` shards, and each later level costs 6% more, so every skill gives about the same gain per shard at first and none is a free pick. Hull, power and healing are compounding (+12% per level), so the expected player grows at the same pace as the towers.
 
 ## Development
 - `js/engine.js` game rules, `js/required.js` generated coin requirements (no DOM), `js/audio.js` music/sfx, `js/main.js` UI and rendering.

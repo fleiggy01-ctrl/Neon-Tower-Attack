@@ -3,8 +3,8 @@
   'use strict';
   const E = window.Engine, M = window.Music;
   const $ = (id) => document.getElementById(id);
-  const SAVE_KEY = 'neonTowerAttack.v2';
-  const OLD_SAVE_KEY = 'neonTowerAttack.v1';
+  const SAVE_KEY = 'neonTowerAttack.v3';
+  const OLD_SAVE_KEYS = ['neonTowerAttack.v2', 'neonTowerAttack.v1'];
   // Shards spent per level of each v1 skill (v1 skills used cost c0 + 2*level). Used to refund old saves.
   const V1_COST = { coin: [1, 20], seed: [1, 5], surge: [2, 5], s_hull: [1, 20], s_pow: [1, 20], s_plate: [2, 4], b_hull: [1, 20], b_pow: [1, 20], b_plate: [2, 4], p_hull: [1, 20], p_pow: [1, 20], p_plate: [2, 4], m_hull: [1, 20], m_pow: [1, 10], m_field: [2, 3], drive: [2, 6], phase: [3, 5], phase_cd: [2, 4] };
   const V1_FLAT = { b_unlock: 4, p_unlock: 6, m_unlock: 8 };
@@ -30,15 +30,24 @@
   function loadSave() {
     try {
       const raw = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (raw && typeof raw === 'object') return sanitize(raw);
-      // Old save: keep progress, refund every shard spent on the old skill tree.
-      const old = JSON.parse(localStorage.getItem(OLD_SAVE_KEY));
-      if (old && typeof old === 'object') {
+      if (raw && typeof raw === 'object') {
+        const out = sanitize(raw);
+        // Aura Link (m_guard) was replaced; refund what it cost (round(1.5 * (1 + 0.06 * level)), at least 1)
+        const g = Math.min(10, Math.max(0, Math.floor(Number(raw.skills && raw.skills.m_guard)) || 0));
+        for (let l = 0; l < g; l++) out.shards += Math.max(1, Math.round(1.5 * (1 + 0.06 * l)));
+        // Escort (m_escort) was removed too: 1 shard per level
+        out.shards += Math.min(8, Math.max(0, Math.floor(Number(raw.skills && raw.skills.m_escort)) || 0));
+        return out;
+      }
+      // Old save: keep progress, refund every shard spent on older versions of the skill tree.
+      for (const key of OLD_SAVE_KEYS) {
+        const old = JSON.parse(localStorage.getItem(key));
+        if (!old || typeof old !== 'object') continue;
         const out = sanitize({ unlocked: old.unlocked, shards: old.shards, cleared: old.cleared, skills: {} });
         const sk = old.skills || {};
         Object.keys(V1_COST).forEach((id) => {
           const [c0, max] = V1_COST[id];
-          const lv = Math.min(max, Math.max(0, Math.floor(Number(sk[id])) || 0));
+          const lv = Math.min(max, Math.max(0, Math.floor(Number(sk[id] !== undefined ? sk[id] : (id === 'coin' ? sk.chest : undefined))) || 0));
           for (let l = 0; l < lv; l++) out.shards += c0 + 2 * l;
         });
         Object.keys(V1_FLAT).forEach((id) => { if (Number(sk[id]) > 0) out.shards += V1_FLAT[id]; });
@@ -268,6 +277,8 @@
     hull: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
     power: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
     plate: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8"/>',
+    salvage: '<path d="M4 12a8 8 0 0 1 14-5M20 12a8 8 0 0 1-14 5M18 3v4h-4M6 21v-4h4"/>',
+    magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/>',
     unlock: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
     drive: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6"/>',
     phase: '<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="2"/>',
@@ -277,6 +288,13 @@
   };
   function iconFor(id) {
     if (id === 'm_pow') return 'heal';
+    if (id === 'chest') return 'coin';
+    if (/_(speed|swift|charge)$/.test(id)) return 'drive';
+    if (id === 's_twin') return 'surge';
+    if (id === 'p_evade') return 'phase';
+    if (id === 'b_armor') return 'plate';
+    if (id === 'm_barrier') return 'plate';
+    if (id === 'm_triage') return 'heal';
     if (id.endsWith('_hull')) return 'hull';
     if (id.endsWith('_pow')) return 'power';
     if (id.endsWith('_plate')) return 'plate';
@@ -328,7 +346,7 @@
     if (cost === null) btn = `<button class="buy" disabled><span>MAXED</span></button>`;
     else if (!open) btn = `<button class="buy" disabled><span>LOCKED</span></button>`;
     else btn = `<button class="buy" data-buy="${s.id}" ${afford ? '' : 'disabled'}><span>UPGRADE</span><span class="c"><i class="gem"></i>${cost}</span></button>`;
-    d.innerHTML = `<h4>${s.name}</h4><p>${s.desc}</p>${reqTxt}${btn}` +
+    d.innerHTML = `<h4>${s.name}</h4><p>${s.desc}<br><span style="opacity:.7">Worth about ${s.b}% more strength per level.</span></p>${reqTxt}${btn}` +
       `<div class="bar"><i style="width:${(lvl / s.max * 100).toFixed(0)}%"></i></div>`;
   }
   $('tree').addEventListener('click', (e) => {
@@ -525,7 +543,8 @@
     if (!battle) return;
     const win = battle.status === 'win';
     const first = win && !save.cleared[level];
-    const reward = win ? E.shardReward(level, first) : E.failReward(level, 1 - battle.castle.hp / battle.castle.max);
+    const baseReward = win ? E.shardReward(level, first) : E.failReward(level, 1 - battle.castle.hp / battle.castle.max);
+    const reward = Math.max(1, Math.round(baseReward * battle.stats.shardMul));
     save.shards += reward;
     if (win) {
       save.cleared[level] = true;
@@ -644,6 +663,7 @@
     if (u.key === 'sprinter') ctx.rotate(-ang);
     if (u.key === 'medic') { ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(4, 0); ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.stroke(); }
     if (s.phaseT > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 5, 0, TAU); ctx.strokeStyle = '#39ff88'; ctx.stroke(); }
+    if (u.shield > 0) { ctx.beginPath(); ctx.arc(0, 0, u.r + 3, 0, TAU); ctx.strokeStyle = 'rgba(120,200,255,0.9)'; ctx.lineWidth = 1.5; ctx.stroke(); }
     noGlow();
     if (u.hp < u.max) {
       ctx.fillStyle = '#220'; ctx.fillRect(-10, -u.r - 8, 20, 3);

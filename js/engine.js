@@ -4,13 +4,17 @@
 
   const W = 960, H = 540;
   const TIME_LIMITS = { normal: 90, mini: 100, boss: 150 };
+  // Difficulty growth per level. Units grow 12% per upgrade level, so towers and castles grow too.
+  const TOWER_GROWTH = 1.07, CASTLE_GROWTH = 1.05, GROWTH_CAP_LEVEL = 50;
+  // exponential up to the cap level, then 1.5% of the cap value per level (unit upgrades stop compounding around there too)
+  const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * (1 + 0.015 * (L - GROWTH_CAP_LEVEL)));
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
   // Hidden budget: coins that beat the level for a player on the expected upgrade path, plus 3%.
   const BUDGET_MARGIN = 1.03;
   // Expected path: the player has spent this share of all shards earned so far on unit hull and power.
   const PROFILE_SHARE = 1.0;
   // Level at which each unit becomes available (when the player reaches it). Verified by test/solve.js.
-  const UNLOCK_LEVEL = { sprinter: 1, phantom: 6, bulwark: 9, medic: 20 };
+  const UNLOCK_LEVEL = { sprinter: 1, phantom: 6, medic: 12, bulwark: 18 };
 
   // Damage types: kinetic (Cannon), energy (Laser), emp (Pulse), omni (Guardians / castle)
   const DMG_NAMES = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse', omni: 'Guardian' };
@@ -18,53 +22,69 @@
   const BASE_RESIST = 0.4;
 
   const UNITS = {
-    sprinter: { name: 'Sprinter', color: '#00f0ff', hp: 30, speed: 85, power: 4, cost: 1, res: 'kinetic', weak: 'emp', r: 7, key: '1',
+    sprinter: { name: 'Sprinter', color: '#00f0ff', hp: 36, speed: 85, power: 4, cost: 1, res: 'kinetic', weak: 'emp', r: 7, key: '1',
       desc: 'Fast and cheap.' },
-    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 150, speed: 48, power: 16, cost: 4, res: 'energy', weak: 'kinetic', r: 10, key: '3',
+    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 150, speed: 46, power: 14, cost: 4, resF: 0.25, res: 'energy', weak: 'kinetic', r: 10, key: '3',
       desc: 'Slow heavy hitter.' },
     phantom: { name: 'Phantom', color: '#a56bff', hp: 60, speed: 60, power: 7, cost: 2, resF: 0.2, res: 'emp', weak: 'energy', r: 8, key: '2',
       desc: 'Balanced all-rounder.' },
-    medic: { name: 'Medic', color: '#39ff88', hp: 40, speed: 55, power: 2, cost: 3, res: null, weak: null, r: 8, heal: 16, healRange: 70, key: '4',
+    medic: { name: 'Medic', color: '#39ff88', hp: 50, speed: 68, power: 2, cost: 3, res: null, weak: null, r: 8, heal: 40, healRange: 80, key: '4',
       desc: 'Heals nearby units.' },
   };
   const UNIT_ORDER = ['sprinter', 'phantom', 'bulwark', 'medic'];
 
   const TOWERS = {
     cannon: { name: 'Cannon', dt: 'kinetic', color: '#ff9a1f', range: 125, dmg: 12, rate: 1.0 },
-    laser: { name: 'Laser', dt: 'energy', color: '#fff23d', range: 150, dmg: 4.5, rate: 4.0 },
+    laser: { name: 'Laser', dt: 'energy', color: '#fff23d', range: 150, dmg: 7, rate: 4.0 },
     pulse: { name: 'Pulse', dt: 'emp', color: '#4d8dff', range: 95, dmg: 18, rate: 0.7, aoe: true },
     guardian: { name: 'Guardian', dt: 'omni', color: '#ff3355', range: 165, dmg: 13, rate: 1.1, big: true },
   };
   const COUNTER = { kinetic: 'sprinter', energy: 'bulwark', emp: 'phantom' };
 
   // ---------- Skill tree ----------
-  // cost(l) = shards needed to go from level l to l+1
-  const lin = (c0) => (l) => c0 + 2 * l;
+  // Every skill has a benefit score `b`: the percent it raises the player's effective strength per level
+  // (measured with test/benefit.js, estimated where a skill is a chance or a one-off). Shard cost follows the benefit,
+  // so every skill gives about the same gain per shard at its first level, and later levels cost a little more:
+  //   cost(level) = round(b * COST_PER_POINT * (1 + COST_GROWTH * level)), at least 1
+  const STAT_STEP = 1.12; // hull, power and healing grow 12% per level, compounding
+  const COST_PER_POINT = 0.5, COST_GROWTH = 0.06;
+  const costOf = (b) => (l) => Math.max(1, Math.round(b * COST_PER_POINT * (1 + COST_GROWTH * l)));
+  const SK = (id, branch, name, desc, max, b, extra) => Object.assign({ id, branch, name, desc, max, b, cost: costOf(b) }, extra || {});
   const SKILLS = [
     // Economy: extra starting coins on top of the hidden level budget
-    { id: 'chest', branch: 'Economy', name: 'War Chest', desc: '+4% starting coins per level', max: 20, cost: lin(1) },
-    { id: 'seed', branch: 'Economy', name: 'Pocket Change', desc: '+2 starting coins per level', max: 10, cost: lin(1), req: ['chest', 1] },
-    { id: 'surge', branch: 'Economy', name: 'Free Deploy', desc: '+4% chance a deployed unit costs nothing', max: 5, cost: lin(2), req: ['chest', 3] },
+    SK('chest', 'Economy', 'War Chest', '+6% starting coins per level', 15, 6),
+    SK('seed', 'Economy', 'Pocket Change', '+2 starting coins per level (best early)', 10, 3, { req: ['chest', 1] }),
+    SK('surge', 'Economy', 'Free Deploy', '+4% chance a unit costs nothing', 5, 4, { req: ['chest', 3] }),
+    SK('salvage', 'Economy', 'Salvage', '+3% chance a lost unit refunds its coins', 10, 2, { req: ['seed', 2] }),
+    SK('magnet', 'Economy', 'Shard Magnet', '+5% shards from every level', 10, 3, { req: ['chest', 5] }),
     // Sprinter
-    { id: 's_hull', branch: 'Sprinter', unit: 'sprinter', name: 'Sprinter Hull', desc: '+20% health', max: 20, cost: lin(1) },
-    { id: 's_pow', branch: 'Sprinter', unit: 'sprinter', name: 'Sprinter Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['s_hull', 1] },
-    { id: 's_plate', branch: 'Sprinter', unit: 'sprinter', name: 'Anti-Cannon Plating', desc: 'Takes less Cannon damage', max: 4, cost: lin(2), req: ['s_hull', 2] },
-    // Bulwark (unit unlocks at its level, upgrades open with it)
-    { id: 'b_hull', branch: 'Bulwark', unit: 'bulwark', name: 'Bulwark Hull', desc: '+20% health', max: 20, cost: lin(1) },
-    { id: 'b_pow', branch: 'Bulwark', unit: 'bulwark', name: 'Bulwark Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['b_hull', 1] },
-    { id: 'b_plate', branch: 'Bulwark', unit: 'bulwark', name: 'Anti-Laser Plating', desc: 'Takes less Laser damage', max: 4, cost: lin(2), req: ['b_hull', 2] },
+    SK('s_hull', 'Sprinter', 'Sprinter Hull', '+12% health', 30, 8.5, { unit: 'sprinter' }),
+    SK('s_pow', 'Sprinter', 'Sprinter Power', '+12% castle damage', 30, 5, { unit: 'sprinter', req: ['s_hull', 1] }),
+    SK('s_plate', 'Sprinter', 'Anti-Cannon Plating', 'Takes 10% less Cannon damage (of its resist)', 5, 2.5, { unit: 'sprinter', req: ['s_hull', 2] }),
+    SK('s_speed', 'Sprinter', 'Sprint', '+5% speed', 10, 3, { unit: 'sprinter', req: ['s_hull', 3] }),
+    SK('s_twin', 'Sprinter', 'Twin Spawn', '+3% chance to deploy a free extra Sprinter', 10, 3, { unit: 'sprinter', req: ['s_pow', 3] }),
     // Phantom
-    { id: 'p_hull', branch: 'Phantom', unit: 'phantom', name: 'Phantom Hull', desc: '+20% health', max: 20, cost: lin(1) },
-    { id: 'p_pow', branch: 'Phantom', unit: 'phantom', name: 'Phantom Power', desc: '+20% castle damage', max: 20, cost: lin(1), req: ['p_hull', 1] },
-    { id: 'p_plate', branch: 'Phantom', unit: 'phantom', name: 'Anti-Pulse Plating', desc: 'Takes less Pulse damage', max: 4, cost: lin(2), req: ['p_hull', 2] },
+    SK('p_hull', 'Phantom', 'Phantom Hull', '+12% health', 30, 8.5, { unit: 'phantom' }),
+    SK('p_pow', 'Phantom', 'Phantom Power', '+12% castle damage', 30, 5, { unit: 'phantom', req: ['p_hull', 1] }),
+    SK('p_plate', 'Phantom', 'Anti-Pulse Plating', 'Takes 10% less Pulse damage (of its resist)', 5, 2.5, { unit: 'phantom', req: ['p_hull', 2] }),
+    SK('p_evade', 'Phantom', 'Evasion', 'Takes 3% less damage from everything', 10, 3, { unit: 'phantom', req: ['p_hull', 3] }),
+    SK('p_swift', 'Phantom', 'Swift', '+5% speed', 8, 3, { unit: 'phantom', req: ['p_pow', 3] }),
+    // Bulwark
+    SK('b_hull', 'Bulwark', 'Bulwark Hull', '+12% health', 30, 8.5, { unit: 'bulwark' }),
+    SK('b_pow', 'Bulwark', 'Bulwark Power', '+12% castle damage', 30, 5, { unit: 'bulwark', req: ['b_hull', 1] }),
+    SK('b_plate', 'Bulwark', 'Anti-Laser Plating', 'Takes 10% less Laser damage (of its resist)', 5, 2.5, { unit: 'bulwark', req: ['b_hull', 2] }),
+    SK('b_armor', 'Bulwark', 'Ablative Armor', 'Every hit does 0.4 less damage (at least 35% still gets through)', 10, 2.5, { unit: 'bulwark', req: ['b_hull', 3] }),
+    SK('b_charge', 'Bulwark', 'Charge', '+5% speed', 8, 3, { unit: 'bulwark', req: ['b_pow', 3] }),
     // Medic
-    { id: 'm_hull', branch: 'Medic', unit: 'medic', name: 'Medic Hull', desc: '+20% health', max: 20, cost: lin(1) },
-    { id: 'm_pow', branch: 'Medic', unit: 'medic', name: 'Nano Repair', desc: '+20% healing speed', max: 10, cost: lin(1), req: ['m_hull', 1] },
-    { id: 'm_field', branch: 'Medic', unit: 'medic', name: 'Heal Field', desc: '+12 healing range', max: 3, cost: lin(2), req: ['m_hull', 2] },
+    SK('m_hull', 'Medic', 'Medic Hull', '+12% health', 20, 2, { unit: 'medic' }),
+    SK('m_pow', 'Medic', 'Nano Repair', '+12% healing speed', 15, 6, { unit: 'medic', req: ['m_hull', 1] }),
+    SK('m_field', 'Medic', 'Heal Field', '+12 healing range', 3, 2.5, { unit: 'medic', req: ['m_hull', 2] }),
+    SK('m_triage', 'Medic', 'Triage', 'Sends 10% more of the healing to the most hurt unit, per level', 10, 1.5, { unit: 'medic', req: ['m_hull', 3] }),
+    SK('m_barrier', 'Medic', 'Barrier', 'Units that reach a Medic get a shield worth 6% of their health, per level', 10, 2.5, { unit: 'medic', req: ['m_pow', 2] }),
     // Tactics
-    { id: 'drive', branch: 'Tactics', name: 'Overdrive', desc: '+4% unit speed', max: 6, cost: lin(2), req: ['chest', 2] },
-    { id: 'phase', branch: 'Tactics', name: 'Phase Shift', desc: 'Active (Space): all units invulnerable. +0.5s per level', max: 5, cost: lin(3), req: ['chest', 2] },
-    { id: 'phase_cd', branch: 'Tactics', name: 'Quick Cycle', desc: 'Phase Shift cooldown -4s', max: 4, cost: lin(2), req: ['phase', 1] },
+    SK('drive', 'Tactics', 'Overdrive', '+4% speed for every unit', 6, 3, { req: ['chest', 2] }),
+    SK('phase', 'Tactics', 'Phase Shift', 'Active (Space): all units invulnerable. +0.5s per level', 5, 6, { req: ['chest', 2] }),
+    SK('phase_cd', 'Tactics', 'Quick Cycle', 'Phase Shift cooldown -4s', 4, 3, { req: ['phase', 1] }),
   ];
   const SKILL_BY_ID = {};
   SKILLS.forEach((s) => { SKILL_BY_ID[s.id] = s; });
@@ -97,21 +117,28 @@
     UNIT_ORDER.forEach((k) => {
       const p = prefix[k];
       const u = UNITS[k];
-      const plate = L(p + '_plate');
+      const speedSkill = { sprinter: 's_speed', phantom: 'p_swift', bulwark: 'b_charge' }[k];
       unit[k] = {
         unlocked: unitAvailable(k, reached),
-        hp: u.hp * (1 + 0.2 * L(p + '_hull')),
-        power: u.power * (k === 'medic' ? 1 : 1 + 0.2 * L(p + '_pow')),
-        speed: u.speed * (1 + 0.04 * L('drive')),
-        resF: (u.resF || BASE_RESIST) * (1 - 0.1 * plate),
-        heal: k === 'medic' ? u.heal * (1 + 0.2 * L('m_pow')) : 0,
+        hp: u.hp * Math.pow(STAT_STEP, L(p + '_hull')),
+        power: u.power * (k === 'medic' ? 1 : Math.pow(STAT_STEP, L(p + '_pow'))),
+        speed: u.speed * (1 + 0.04 * L('drive') + 0.05 * L(speedSkill)),
+        resF: (u.resF || BASE_RESIST) * (1 - 0.1 * L(p + '_plate')),
+        heal: k === 'medic' ? u.heal * Math.pow(STAT_STEP, L('m_pow')) : 0,
         healRange: k === 'medic' ? u.healRange + 12 * L('m_field') : 0,
+        focus: k === 'medic' ? Math.min(1, 0.1 * L('m_triage')) : 0,
+        shieldPct: k === 'medic' ? 0.06 * L('m_barrier') : 0,
+        dmgMul: k === 'phantom' ? 1 - 0.03 * L('p_evade') : 1,
+        armor: k === 'bulwark' ? 0.4 * L('b_armor') : 0,
+        twin: k === 'sprinter' ? 0.03 * L('s_twin') : 0,
       };
     });
     return {
-      coinPct: 0.04 * L('chest'),
+      coinPct: 0.06 * L('chest'),
       coinFlat: 2 * L('seed'),
       free: 0.04 * L('surge'),
+      salvage: 0.03 * L('salvage'),
+      shardMul: 1 + 0.05 * L('magnet'),
       unit,
       phaseDur: L('phase') > 0 ? 1.5 + 0.5 * L('phase') : 0,
       phaseCd: 32 - 4 * L('phase_cd'),
@@ -216,7 +243,7 @@
     const theme = L < 3 ? 'cannon' : L === 3 ? 'laser' : L === 6 ? 'pulse' : avail[Math.floor(trng() * avail.length)];
     const others = avail.filter((t) => t !== theme);
     const kinds = [];
-    const domN = others.length ? Math.ceil(count * 0.55) : count;
+    const domN = others.length ? Math.ceil(count * 0.65) : count;
     for (let k = 0; k < count; k++) kinds.push(k < domN ? theme : others[(k - domN) % others.length]);
     // Area towers hit whole groups, so keep their number reasonable.
     let pulses = 0;
@@ -247,13 +274,13 @@
     }
 
     const kindMul = kind === 'boss' ? 1.6 : kind === 'mini' ? 1.2 : 1;
-    castle.max = Math.round((20 + 6 * L + 0.08 * L * L) * kindMul);
+    castle.max = Math.round((20 + 6 * L) * growth(CASTLE_GROWTH, L) * kindMul);
     castle.pulse = kind === 'boss' ? { every: 3.5, radius: 115, dmg: 14 }
       : kind === 'mini' ? { every: 5, radius: 95, dmg: 8 } : null;
 
     const lvl = {
       L, kind, limit: TIME_LIMITS[kind], path, towers, castle,
-      towerMult: 1 + 0.07 * (L - 1),
+      towerMult: growth(TOWER_GROWTH, L) / TOWER_GROWTH,
     };
     levelCache[L] = lvl;
     return lvl;
@@ -293,14 +320,35 @@
     for (let i = 1; i < L; i++) t += shardReward(i, true);
     return t;
   }
-  /** Skill levels of the expected player at level L (used to size each level's coin budget). */
+  /**
+   * Skill levels of the expected player when they start level L. The expected player clears every level, then spends
+   * the shards on hull and power of the units open at the next level, always upgrading the lowest level first.
+   * A new unit therefore starts at level 0 and catches up over the next levels.
+   */
+  const profileCache = [{}];
   function profileSkills(L) {
-    const open = UNIT_ORDER.filter((k) => UNLOCK_LEVEL[k] <= L);
-    const h = Math.min(20, Math.floor(Math.sqrt(PROFILE_SHARE * shardsBefore(L) / (2 * open.length))));
-    const sk = {};
-    const prefix = { sprinter: 's', phantom: 'p', bulwark: 'b', medic: 'm' };
-    open.forEach((k) => { sk[prefix[k] + '_hull'] = h; sk[prefix[k] + '_pow'] = k === 'medic' ? Math.min(h, 10) : h; });
-    return sk;
+    for (let lv = profileCache.length; lv <= L; lv++) {
+      // state at the start of level lv = state at lv-1 plus the shards from clearing lv-1
+      const sk = Object.assign({}, profileCache[lv - 1]);
+      let left = (profileCache.leftover || 0) + PROFILE_SHARE * (lv > 1 ? shardReward(lv - 1, true) : 0);
+      const open = UNIT_ORDER.filter((k) => UNLOCK_LEVEL[k] <= lv);
+      const prefix = { sprinter: 's', phantom: 'p', bulwark: 'b', medic: 'm' };
+      const ids = [];
+      open.forEach((k) => { ids.push(prefix[k] + '_hull'); ids.push(prefix[k] + '_pow'); });
+      for (;;) {
+        let best = null;
+        ids.forEach((id) => {
+          const l = skillLevel(sk, id), c = skillCost(sk, id);
+          if (c === null) return;
+          if (!best || l < best.l || (l === best.l && c < best.c)) best = { id, l, c };
+        });
+        if (!best || best.c > left) break;
+        left -= best.c; sk[best.id] = best.l + 1;
+      }
+      profileCache.leftover = left;
+      profileCache[lv] = sk;
+    }
+    return Object.assign({}, profileCache[L]);
   }
 
   // ---------- Battle ----------
@@ -375,11 +423,14 @@
     const free = s.stats.free > 0 && s.rng() < s.stats.free;
     if (!free) s.coins -= def.cost;
     const p = s.lv.path.pts[0];
-    s.units.push({
+    const make = () => ({
       id: s.nextId++, key, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
       speed: us.speed, power: us.power, res: def.res, weak: def.weak, resF: us.resF,
-      heal: us.heal, healRange: us.healRange, r: def.r, color: def.color, hitT: 0,
+      heal: us.heal, healRange: us.healRange, focus: us.focus, shieldPct: us.shieldPct, shield: 0, shielded: false, dmgMul: us.dmgMul, armor: us.armor,
+      cost: def.cost, r: def.r, color: def.color, hitT: 0,
     });
+    s.units.push(make());
+    if (us.twin > 0 && s.rng() < us.twin) s.units.push(make()); // Twin Spawn: a free extra unit
     s.events.push({ type: 'spawn', key });
     return true;
   }
@@ -394,7 +445,11 @@
 
   function damageUnit(s, u, amount, dt) {
     if (s.phaseT > 0) return;
-    u.hp -= amount * dmgFactor(u, dt);
+    let d = amount * dmgFactor(u, dt);
+    if (u.armor) d = Math.max(d * 0.35, d - u.armor);
+    d *= u.dmgMul;
+    if (u.shield > 0) { const a = Math.min(u.shield, d); u.shield -= a; d -= a; } // Barrier absorbs first
+    u.hp -= d;
     u.hitT = 0.12;
   }
 
@@ -411,10 +466,23 @@
       if (u.hitT > 0) u.hitT -= dt;
       const p = posAt(path, u.s);
       u.x = p.x; u.y = p.y;
+      if (u.shieldPct > 0) {
+        // Barrier: every unit gets one shield the first time it is near a Medic
+        for (const o of s.units) {
+          if (!o.shielded && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange) { o.shielded = true; o.shield = u.shieldPct * o.max; }
+        }
+      }
       if (u.heal > 0) {
-        // healing is shared between the injured units in range, so big groups get less each
+        // Healing is shared between the injured units in range, so big groups get less each.
+        // Triage sends part of it to the unit in the worst shape (usually the one the towers are shooting).
         const hurt = s.units.filter((o) => o !== u && o.hp < o.max && Math.hypot(o.x - u.x, o.y - u.y) <= u.healRange);
-        for (const o of hurt) o.hp = Math.min(o.max, o.hp + u.heal * dt / hurt.length);
+        if (hurt.length) {
+          const total = u.heal * dt;
+          const worst = hurt.reduce((a, o) => (o.hp / o.max < a.hp / a.max ? o : a));
+          const focused = total * u.focus;
+          worst.hp = Math.min(worst.max, worst.hp + focused);
+          for (const o of hurt) o.hp = Math.min(o.max, o.hp + (total - focused) / hurt.length);
+        }
       }
     }
     // arrivals
@@ -476,6 +544,7 @@
     s.units = s.units.filter((u) => {
       if (u.hp > 0) return true;
       if (!u.arrived) {
+        if (s.stats.salvage > 0 && s.rng() < s.stats.salvage) s.coins += u.cost; // Salvage
         s.events.push({ type: 'kill' });
         s.fx.push({ k: 'burst', x: u.x, y: u.y, life: 0.5, t: 0, color: u.color });
       }

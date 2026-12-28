@@ -34,7 +34,7 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
 {
   const stats = E.deriveStats({ chest: 5, seed: 3 }, 1);
   const L = 20, req = E.requiredCoins(L);
-  assert.strictEqual(E.startingCoins(L, stats), Math.ceil(req * 1.03) + Math.round(req * 0.2) + 6);
+  assert.strictEqual(E.startingCoins(L, stats), Math.ceil(req * 1.03) + Math.round(req * 0.3) + 6);
   ok('skill tree coins add to the base budget');
 }
 
@@ -51,9 +51,9 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
 
 // --- unit unlocks and gated upgrades
 {
-  assert(!E.deriveStats({}, 8).unit.bulwark.unlocked && E.deriveStats({}, 9).unit.bulwark.unlocked);
-  assert(!E.skillUnlocked({}, 'b_hull', 8) && E.skillUnlocked({}, 'b_hull', 9));
-  assert(!E.skillUnlocked({}, 'm_hull', 19) && E.skillUnlocked({}, 'm_hull', 20));
+  assert(!E.deriveStats({}, 17).unit.bulwark.unlocked && E.deriveStats({}, 18).unit.bulwark.unlocked);
+  assert(!E.skillUnlocked({}, 'b_hull', 17) && E.skillUnlocked({}, 'b_hull', 18));
+  assert(!E.skillUnlocked({}, 'm_hull', 11) && E.skillUnlocked({}, 'm_hull', 12));
   assert(E.skillUnlocked({}, 's_hull', 1));
   const s = E.newBattle(5, {}, 5, { rng: () => 0.5 });
   assert(!E.spawn(s, 'bulwark'), 'locked unit cannot be sent');
@@ -77,6 +77,77 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
   }
   assert(E.failReward(10, 0.9) > E.failReward(10, 0));
   ok('failed levels still pay shards (more when close), less than a replay win');
+}
+
+// --- skill costs follow benefit
+{
+  const target = 0.5; // shards per percent of strength at level 0 (COST_PER_POINT)
+  E.SKILLS.forEach((k) => {
+    let prev = 0;
+    for (let l = 0; l < k.max; l++) {
+      const c = k.cost(l);
+      assert(c >= 1 && c >= prev, `${k.id} cost never drops (level ${l})`);
+      prev = c;
+    }
+    assert(Math.abs(k.cost(0) - Math.max(1, k.b * target)) <= 0.5 + 1e-9, `${k.id} first level costs about b * ${target}`);
+  });
+  // cheap and expensive skills agree: shards per point of benefit within 2x at the first level (rounding aside)
+  const ratios = E.SKILLS.filter((k) => k.b >= 5).map((k) => k.cost(0) / k.b);
+  assert(Math.max(...ratios) / Math.min(...ratios) < 1.5, 'cost per benefit point is even across the big skills');
+  ok('skill cost follows benefit (same shards per point of benefit, small rises per level)');
+}
+
+// --- new unit and economy skills do what they say
+{
+  const sk = { s_twin: 10, b_armor: 5, p_evade: 10, salvage: 10, magnet: 4, s_speed: 4 };
+  const st = E.deriveStats(sk, 99);
+  assert.strictEqual(st.shardMul, 1.2);
+  assert(Math.abs(st.unit.sprinter.speed - E.UNITS.sprinter.speed * 1.2) < 1e-9);
+  // twin: rng 0 always triggers, so one deploy makes two sprinters but costs one coin
+  const s = E.newBattle(1, sk, 99, { coins: 5, rng: () => 0 });
+  E.spawn(s, 'sprinter');
+  assert.strictEqual(s.units.length, 2);
+  // armor, evasion: put a unit next to a tower and compare the damage of one shot
+  const run = (skills, key, secs) => {
+    const bt = E.newBattle(1, skills, 99, { coins: 5, rng: () => 0.99 });
+    E.spawn(bt, key);
+    const u = bt.units[0];
+    const t = bt.towers[0]; u.s = 1; t.x = u.x + 5; t.y = u.y; t.cd = 0; t.rate = 1; t.dmg = 10; t.dt = 'omni'; t.range = 100; t.aoe = false;
+    for (let i = 0; i < 3; i++) E.step(bt, 0.0001);
+    return u.max - u.hp;
+  };
+  const dBulPlain = run({}, 'bulwark'), dBulArmor = run({ b_armor: 10 }, 'bulwark');
+  assert(dBulArmor < dBulPlain, 'armor reduces each hit');
+  const dPhPlain = run({}, 'phantom'), dPhEvade = run({ p_evade: 10 }, 'phantom');
+  assert(Math.abs(dPhEvade / dPhPlain - 0.7) < 0.02, 'evasion takes 30% off at level 10');
+  ok('Twin Spawn, Sprint, Shard Magnet, Ablative Armor and Evasion work');
+}
+{
+  // salvage refunds a lost unit's cost
+  const s = E.newBattle(1, { salvage: 10 }, 99, { coins: 20, rng: () => 0 });
+  E.spawn(s, 'phantom');
+  const c = s.coins;
+  s.units[0].hp = 0; s.units[0].arrived = false;
+  E.step(s, 0.01);
+  assert.strictEqual(s.coins, c + E.UNITS.phantom.cost, 'salvage refunds the unit cost');
+  // Barrier: a unit that comes near a Medic gets a shield worth 6% of its health per level
+  const g = E.newBattle(1, { m_barrier: 10 }, 99, { coins: 20, rng: () => 0.99 });
+  E.spawn(g, 'medic'); E.spawn(g, 'sprinter');
+  E.step(g, 0.01);
+  assert(Math.abs(g.units[1].shield - 0.6 * g.units[1].max) < 1e-9, 'barrier shields a unit near a medic');
+  const before = g.units[1].hp;
+  g.units[1].shield = 20; // the shield soaks up damage before health does
+  g.towers.forEach((t) => { t.x = g.units[1].x + 1; t.y = g.units[1].y; t.cd = 0; t.dt = 'omni'; t.dmg = 3; t.aoe = false; t.range = 50; });
+  E.step(g, 0.01);
+  assert.strictEqual(g.units[1].hp, before, 'shield absorbed the hit');
+  // Triage: with full focus all healing goes to the most hurt unit
+  const tr = E.newBattle(1, { m_triage: 10 }, 99, { coins: 20, rng: () => 0.99 });
+  E.spawn(tr, 'medic'); E.spawn(tr, 'sprinter'); E.spawn(tr, 'sprinter');
+  tr.units[1].hp = 10; tr.units[2].hp = 30;
+  const h1 = tr.units[1].hp, h2 = tr.units[2].hp;
+  E.step(tr, 0.05);
+  assert(tr.units[1].hp - h1 > 0 && tr.units[2].hp === h2, 'triage heals only the worst hurt unit at level 10');
+  ok('Salvage refunds a lost unit, Barrier shields and Triage focuses healing');
 }
 
 // --- solver agrees with the stored table, and each unit helps where it unlocks
