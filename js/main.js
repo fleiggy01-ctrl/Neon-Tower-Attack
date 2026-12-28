@@ -10,12 +10,41 @@
   const V1_FLAT = { b_unlock: 4, p_unlock: 6, m_unlock: 8 };
   const SET_KEY = 'neonTowerAttack.settings';
   const DT_LABEL = { kinetic: 'Cannon', energy: 'Laser', emp: 'Pulse' };
-  const TOWER_ORDER = ['cannon', 'laser', 'pulse', 'guardian'];
+  const TOWER_ORDER = ['cannon', 'laser', 'pulse', 'guardian', 'cryo', 'mine'];
   const TAU = Math.PI * 2;
 
+  // Things to buy with spare shards. Only looks, no effect on the fight.
+  const COSMETICS = {
+    units: [
+      { id: 'classic', name: 'Classic Neon', price: 0, colors: null },
+      { id: 'sunset', name: 'Sunset', price: 80, colors: { sprinter: '#ff9a1f', phantom: '#ff4d6d', bulwark: '#ffd84d', medic: '#ffb86b' } },
+      { id: 'ice', name: 'Ice', price: 120, colors: { sprinter: '#b5f2ff', phantom: '#7aa8ff', bulwark: '#e6f2ff', medic: '#9be8ff' } },
+      { id: 'toxic', name: 'Toxic', price: 160, colors: { sprinter: '#b6ff3d', phantom: '#39ff88', bulwark: '#e5ff3d', medic: '#7dffb0' } },
+    ],
+    trails: [
+      { id: 'none', name: 'No trail', price: 0 },
+      { id: 'spark', name: 'Sparks', price: 60 },
+      { id: 'comet', name: 'Comet tails', price: 100 },
+    ],
+    roads: [
+      { id: 'world', name: 'World colours', price: 0, rgb: null },
+      { id: 'gold', name: 'Gold road', price: 120, rgb: '255,216,77' },
+      { id: 'violet', name: 'Violet road', price: 120, rgb: '165,107,255' },
+      { id: 'ember', name: 'Ember road', price: 150, rgb: '255,100,60' },
+    ],
+  };
+  const cosOf = (group, id) => COSMETICS[group].find((c) => c.id === id) || COSMETICS[group][0];
+  const styleOf = () => (save && save.style) || { units: 'classic', trail: 'none', road: 'world' };
+
   // ---------- Save data ----------
+  const blankSave = () => ({
+    unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {},
+    stars: {}, speeds: {}, daily: { date: '', level: 0, mod: '', done: false }, endless: { best: 0 }, overclock: 0,
+    style: { owned: { classic: true, none: true, world: true }, units: 'classic', trail: 'none', road: 'world' },
+  });
+  const STYLE_IDS = () => new Set(['units', 'trails', 'roads'].flatMap((g) => COSMETICS[g].map((c) => c.id)));
   function sanitize(raw) {
-    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
+    const out = blankSave();
     out.unlocked = Math.min(E.MAX_LEVEL + 1, Math.max(1, Math.floor(Number(raw.unlocked)) || 1));
     out.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
     E.SKILLS.forEach((s) => {
@@ -27,6 +56,28 @@
     }
     if (raw.granted && typeof raw.granted === 'object') {
       Object.keys(raw.granted).forEach((k) => { if (raw.granted[k] && E.UNLOCK_LEVEL[k]) out.granted[k] = true; });
+    }
+    if (raw.stars && typeof raw.stars === 'object') {
+      Object.keys(raw.stars).forEach((k) => { const n = Math.floor(Number(raw.stars[k])) || 0; if (n > 0 && +k >= 1 && +k <= E.MAX_LEVEL) out.stars[k] = Math.min(3, n); });
+    }
+    if (raw.speeds && typeof raw.speeds === 'object') {
+      [2, 4].forEach((k) => { if (raw.speeds[k]) out.speeds[k] = true; });
+    }
+    // speeds follow from the levels cleared, and stay unlocked after an Overclock reset
+    Object.keys(E.SPEED_UNLOCK).forEach((k) => { if (out.cleared[E.SPEED_UNLOCK[k]] || out.stars[E.SPEED_UNLOCK[k]]) out.speeds[k] = true; });
+    if (raw.daily && typeof raw.daily === 'object' && typeof raw.daily.date === 'string') {
+      const lvl = Math.floor(Number(raw.daily.level)) || 0;
+      out.daily = { date: raw.daily.date.slice(0, 10), level: lvl >= 1 && lvl <= E.MAX_LEVEL ? lvl : 0, mod: E.MODIFIERS[raw.daily.mod] ? raw.daily.mod : '', done: !!raw.daily.done };
+    }
+    if (raw.endless && typeof raw.endless === 'object') out.endless.best = Math.min(9999, Math.max(0, Math.floor(Number(raw.endless.best)) || 0));
+    out.overclock = Math.min(10, Math.max(0, Math.floor(Number(raw.overclock)) || 0));
+    if (raw.style && typeof raw.style === 'object') {
+      const ids = STYLE_IDS();
+      if (raw.style.owned && typeof raw.style.owned === 'object') Object.keys(raw.style.owned).forEach((k) => { if (ids.has(k) && raw.style.owned[k]) out.style.owned[k] = true; });
+      [['units', 'units'], ['trail', 'trails'], ['road', 'roads']].forEach(([key, group]) => {
+        const id = raw.style[key];
+        if (COSMETICS[group].some((c) => c.id === id) && out.style.owned[id]) out.style[key] = id;
+      });
     }
     if (raw.fails && typeof raw.fails === 'object') {
       Object.keys(raw.fails).forEach((k) => { const n = Math.floor(Number(raw.fails[k])) || 0; if (n > 0) out.fails[k] = Math.min(n, 99); });
@@ -60,7 +111,7 @@
         return out;
       }
     } catch (e) { /* use defaults */ }
-    return { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
+    return blankSave();
   }
   let save = loadSave();
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* storage unavailable */ } }
@@ -80,13 +131,15 @@
 
   // ---------- Settings ----------
   function loadSettings() {
-    const def = { orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait', chosen: false, muted: false, speed: 1 };
+    const def = { orientation: window.innerWidth > window.innerHeight ? 'landscape' : 'portrait', chosen: false, muted: false, speed: 1, vibrate: true, musicVol: 100, sfxVol: 100 };
     try {
       const r = JSON.parse(localStorage.getItem(SET_KEY));
       if (r && typeof r === 'object') {
         if (r.chosen && (r.orientation === 'portrait' || r.orientation === 'landscape')) { def.orientation = r.orientation; def.chosen = true; }
         def.muted = !!r.muted;
         if ([1, 2, 4].includes(r.speed)) def.speed = r.speed;
+        if (r.vibrate === false) def.vibrate = false;
+        ['musicVol', 'sfxVol'].forEach((k) => { const n = Number(r[k]); if (isFinite(n)) def[k] = Math.max(0, Math.min(100, Math.round(n))); });
       }
     } catch (e) { /* defaults */ }
     return def;
@@ -129,7 +182,7 @@
   function applyOrientation() {
     document.body.classList.toggle('land', !isPortrait());
     document.body.classList.toggle('portrait', isPortrait());
-    if (battle) { bgCanvas = makeBackground(battle.lv.kind); }
+    if (battle) { bgCanvas = makeBackground(battle.lv.kind, battle.L); }
     fitCanvas();
     syncSettingsUi();
   }
@@ -156,6 +209,9 @@
 
   function syncSettingsUi() {
     $('set-music-v').textContent = M.muted ? 'Off' : 'On';
+    $('set-vib-v').textContent = settings.vibrate === false ? 'Off' : 'On';
+    $('set-music-vol').value = settings.musicVol;
+    $('set-sfx-vol').value = settings.sfxVol;
     $('set-orient-v').textContent = isPortrait() ? 'Portrait' : 'Landscape';
     $('set-fs-v').textContent = isFs() ? 'On' : 'Off';
     if (typeof syncQuickButtons === 'function') syncQuickButtons();
@@ -188,6 +244,10 @@
   document.querySelectorAll('.sound-btn').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); setMuted(!M.muted); }));
   document.querySelectorAll('.fs-btn').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleFullscreen(); }));
   $('set-music').onclick = () => setMuted(!M.muted);
+  $('set-vib').onclick = () => { settings.vibrate = settings.vibrate === false; persistSettings(); syncSettingsUi(); if (settings.vibrate) vibrate(40); };
+  $('set-music-vol').addEventListener('input', (e) => { settings.musicVol = +e.target.value; persistSettings(); M.setVolumes(settings.musicVol / 100, settings.sfxVol / 100); });
+  $('set-sfx-vol').addEventListener('input', (e) => { settings.sfxVol = +e.target.value; persistSettings(); M.setVolumes(settings.musicVol / 100, settings.sfxVol / 100); });
+  $('set-sfx-vol').addEventListener('change', () => M.sfx('coin'));
   $('set-orient').onclick = () => setOrientation(isPortrait() ? 'landscape' : 'portrait', true);
   $('set-fs').onclick = toggleFullscreen;
   $('set-reset').onclick = () => {
@@ -198,7 +258,7 @@
       return;
     }
     delete b.dataset.arm; b.querySelector('b').textContent = 'Reset';
-    save = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
+    save = blankSave();
     persist(); renderMenu(true);
     $('settings').classList.add('hidden');
     if (battle) goMenu('road');
@@ -227,18 +287,25 @@
     tab = t;
     $('nav-road').classList.toggle('active', t === 'road');
     $('nav-tree').classList.toggle('active', t === 'tree');
+    $('nav-style').classList.toggle('active', t === 'style');
     $('road').classList.toggle('hidden', t !== 'road');
+    $('road-cards').classList.toggle('hidden', t !== 'road');
     $('tree').classList.toggle('hidden', t !== 'tree');
+    $('style').classList.toggle('hidden', t !== 'style');
     if (t === 'road') scrollRoadToCurrent();
   }
   function renderMenu(resetScroll) {
     $('shards').textContent = save.shards;
     $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id, save.unlocked)));
+    renderRoadCards();
     renderRoad();
     renderTree();
+    renderStyle();
+    renderTreeTools();
     if (resetScroll) scrollRoadToCurrent();
   }
   $('nav-road').onclick = () => setTab('road');
+  $('nav-style').onclick = () => setTab('style');
   $('nav-tree').onclick = () => { if (tab !== 'tree') { pickSuggested(); renderTree(); } setTab('tree'); };
 
   // --- Road map ---
@@ -254,6 +321,11 @@
     }
     const l = p[p.length - 1];
     return d + ` L${l.x},${l.y}`;
+  }
+  function starPoints(cx, cy, r) {
+    const pts = [];
+    for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; pts.push((cx + Math.cos(a) * rr).toFixed(1) + ',' + (cy + Math.sin(a) * rr).toFixed(1)); }
+    return pts.join(' ');
   }
   function renderRoad() {
     const N = Math.min(E.MAX_LEVEL, Math.max(20, Math.ceil((save.unlocked + 6) / 10) * 10));
@@ -293,7 +365,12 @@
       } else {
         shape = `<circle class="ring" r="21"/>`;
       }
-      const numY = kind === 'boss' ? 14 : 6;
+      const cleared = !!save.cleared[i];
+      const got = cleared ? (save.stars[i] || 1) : 0;
+      const numY = cleared ? (kind === 'boss' ? 9 : 1) : (kind === 'boss' ? 14 : 6);
+      const starY = kind === 'boss' ? 25 : 14;
+      const starRow = cleared ? `<g transform="translate(0,${starY})">${[-9, 0, 9].map((x, k) => `<polygon points="${starPoints(x, 0, 4.4)}" fill="${k < got ? '#ffd84d' : '#3b3f66'}" stroke="none"/>`).join('')}</g>` : '';
+      const wl = (i - 1) % 10 === 0 ? `<text class="wl" x="${14 - p.x}" y="-34" style="fill:rgb(${WORLD_PAL[E.worldOf(i)][0]})">WORLD ${E.worldOf(i) + 1} · ${E.WORLD_NAMES[E.worldOf(i)].toUpperCase()}</text>` : '';
       const newU = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === i);
       const newTxt = newU ? `<text class="lbl" y="${kind === 'boss' ? 68 : kind === 'mini' ? 56 : 40}" style="fill:${E.UNITS[newU].color}">NEW: ${E.UNITS[newU].name.toUpperCase()}</text>` : '';
       const speedKey = Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === i);
@@ -302,7 +379,7 @@
       const extra = i === save.unlocked
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
       s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
-        `<text class="num" y="${numY}">${i}</text>${label}</g>`;
+        `<text class="num" y="${numY}">${i}</text>${starRow}${label}${wl}</g>`;
     }
     if (N >= E.MAX_LEVEL) {
       const top = pts[N];
@@ -421,6 +498,7 @@
       $('shards').textContent = save.shards;
       $('nav-tree').classList.toggle('dot', E.SKILLS.some((k) => E.canBuySkill(save.skills, save.shards, k.id, save.unlocked)));
       renderTree();
+      renderTreeTools();
       return;
     }
     const n = e.target.closest('[data-skill]');
@@ -443,9 +521,109 @@
     try { M.setMode('menu', 1); } catch (e) { console.warn('Audio unavailable', e); }
   }
 
+
+  // ---------- Daily challenge, endless mode and the Style shop ----------
+  const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  function hashStr(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  // One level and one twist per day, picked from the levels you have reached. Fixed for the day once chosen.
+  function getDaily() {
+    const key = todayKey();
+    if (save.daily.date !== key || !save.daily.level) {
+      const h = hashStr(key);
+      const pool = Math.min(E.MAX_LEVEL, Math.max(1, save.unlocked - 1));
+      save.daily = { date: key, level: 1 + (h % pool), mod: E.MODIFIER_KEYS[(h >>> 7) % E.MODIFIER_KEYS.length], done: false };
+      persist();
+    }
+    const d = save.daily;
+    return { level: d.level, mod: d.mod, done: d.done, reward: Math.ceil(E.shardReward(d.level, true) * 1.5) + 5 };
+  }
+  function renderRoadCards() {
+    const cards = [];
+    if (save.unlocked >= 4) {
+      const d = getDaily();
+      cards.push(`<button class="card-btn ${d.done ? 'done' : ''}" style="--c:#ffd84d" data-card="daily"><b>DAILY CHALLENGE</b><span>Level ${d.level} &middot; ${E.MODIFIERS[d.mod].name} &middot; ${d.done ? 'done today' : '+' + d.reward + ' shards'}</span></button>`);
+    }
+    if (save.cleared[E.MAX_LEVEL]) {
+      cards.push(`<button class="card-btn" style="--c:#ff2bd6" data-card="endless"><b>ENDLESS SIEGE</b><span>Waves of stronger castles &middot; best ${save.endless.best}</span></button>`);
+    }
+    $('road-cards').innerHTML = cards.join('');
+    $('road-cards').style.display = cards.length && tab === 'road' ? '' : 'none';
+  }
+  $('road-cards').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-card]');
+    if (!c) return;
+    if (c.dataset.card === 'daily') { const d = getDaily(); startLevel(d.level, { type: 'daily', modifier: d.mod, reward: d.reward }); }
+    else startLevel(endlessLevel(1), { type: 'endless', wave: 1 });
+  });
+
+  // --- Style shop
+  function renderStyle() {
+    const st = save.style;
+    const sw = (group, key, c, preview) => {
+      const owned = !!st.owned[c.id], on = st[key] === c.id;
+      return `<button class="swatch ${on ? 'on' : ''}" data-cos="${group}:${c.id}"><b>${c.name}</b>${preview}<span class="tag">${on ? 'Equipped' : owned ? 'Tap to equip' : '<span class="price">' + c.price + ' shards</span>'}</span></button>`;
+    };
+    const dots = (cols) => `<span class="dots">${E.UNIT_ORDER.map((k) => `<i style="background:${(cols && cols[k]) || E.UNITS[k].color};color:${(cols && cols[k]) || E.UNITS[k].color}"></i>`).join('')}</span>`;
+    const none = '<span class="dots"></span>';
+    $('style').innerHTML = `<h4>UNIT COLOURS</h4><div class="swatches">${COSMETICS.units.map((c) => sw('units', 'units', c, dots(c.colors))).join('')}</div>` +
+      `<h4>TRAILS</h4><div class="swatches">${COSMETICS.trails.map((c) => sw('trails', 'trail', c, none)).join('')}</div>` +
+      `<h4>ROADS</h4><div class="swatches">${COSMETICS.roads.map((c) => sw('roads', 'road', c, `<span class="dots"><i style="background:rgb(${c.rgb || '0,240,255'});color:rgb(${c.rgb || '0,240,255'})"></i></span>`)).join('')}</div>` +
+      `<p class="small" style="margin-top:14px">Looks only. They cost shards, so they are a good place for spare ones once your skills are high.</p>`;
+  }
+  $('style').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cos]');
+    if (!b) return;
+    const [group, id] = b.dataset.cos.split(':');
+    const key = { units: 'units', trails: 'trail', roads: 'road' }[group];
+    const c = cosOf(group, id);
+    if (!save.style.owned[id]) {
+      if (save.shards < c.price) { M.sfx('deny'); toast('You need ' + (c.price - save.shards) + ' more shards'); return; }
+      save.shards -= c.price; save.style.owned[id] = true; M.sfx('coin');
+    }
+    save.style[key] = id;
+    persist();
+    $('shards').textContent = save.shards;
+    renderStyle();
+  });
+
+  // --- Respec and Overclock (below the skill tree)
+  function spentOnSkills() {
+    let t = 0;
+    E.SKILLS.forEach((k) => { for (let l = 0; l < E.skillLevel(save.skills, k.id); l++) t += k.cost(l); });
+    return t;
+  }
+  function renderTreeTools() {
+    const spent = spentOnSkills();
+    let html = '';
+    if (spent > 0) html += `<button class="tool-btn warn" id="btn-respec">Respec all skills: refund <b>${Math.floor(spent * 0.9)}</b> of the ${spent} shards you spent (10% fee). Tap twice.</button>`;
+    if (save.cleared[E.MAX_LEVEL]) {
+      const n = save.overclock;
+      html += `<button class="tool-btn warn" id="btn-overclock">Overclock ${n >= 10 ? '(maxed)' : n + 1}: restart the campaign with +6% unit health and power for good${n ? ' (now +' + n * 6 + '%)' : ''}. Resets skills, shards and level progress. Stars, looks and best scores stay. Tap twice.</button>`;
+    }
+    $('tree-tools').innerHTML = html;
+  }
+  $('tree-tools').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (!b.dataset.arm) {
+      b.dataset.arm = '1'; b.classList.add('arm');
+      setTimeout(() => { delete b.dataset.arm; b.classList.remove('arm'); }, 3500);
+      return;
+    }
+    if (b.id === 'btn-respec') {
+      const refund = Math.floor(spentOnSkills() * 0.9);
+      save.shards += refund; save.skills = {};
+      persist(); renderMenu(); toast('Skills reset. +' + refund + ' shards');
+    } else if (b.id === 'btn-overclock' && save.overclock < 10) {
+      const keep = { stars: save.stars, speeds: save.speeds, style: save.style, endless: save.endless, daily: save.daily, overclock: save.overclock + 1 };
+      save = Object.assign(blankSave(), keep);
+      persist(); goMenu('road'); toast('Overclock ' + save.overclock + ': all units +' + save.overclock * 6 + '% for good');
+    }
+  });
+
   // ---------- Battle ----------
   let battle = null, paused = false, ready = false, level = 1, assist = 0, hintShown = false;
-  let lastT = 0, bgCanvas = null, shake = 0;
+  let lastT = 0, bgCanvas = null, shake = 0, winAge = 0, vfx = [], floaters = [];
   let dispScale = 1, pixelRatio = 1, quality = 1, lw = E.W, lh = E.H;
   const canvas = $('game'), ctx = canvas.getContext('2d');
 
@@ -472,23 +650,43 @@
     return { res: u.res ? 'Res ' + DT_LABEL[u.res] : 'Heals allies', weak: u.weak ? 'Weak ' + DT_LABEL[u.weak] : '' };
   }
 
-  function startLevel(L) {
+  // What kind of run this is: the normal campaign, the daily challenge or an endless wave.
+  let runMode = { type: 'campaign' };
+  const endlessLevel = (w) => 50 + ((w * 7) % 51);
+  const skillsForBattle = () => Object.assign({}, save.skills, { oc: save.overclock || 0 });
+  let coachOn = false;
+
+  function startLevel(L, mode) {
     level = L;
+    runMode = mode || { type: 'campaign' };
     const kind = E.levelKind(L);
-    assist = E.assistPct(save.fails[L] || 0);
-    battle = E.newBattle(L, save.skills, save.unlocked, { assist });
-    paused = false; ready = true; shake = 0; hintShown = false;
+    let opts;
+    if (runMode.type === 'daily') {
+      assist = 0.15;
+      opts = { assist, modifier: runMode.modifier };
+    } else if (runMode.type === 'endless') {
+      assist = 0;
+      const stats = E.deriveStats(skillsForBattle(), save.unlocked);
+      // the coins grow by half as fast as the towers do, so every wave is a little harder than the last
+      opts = { endless: runMode.wave, coins: E.startingCoins(L, stats) + Math.round(E.requiredCoins(L) * 0.04 * runMode.wave) };
+    } else {
+      assist = E.assistPct(save.fails[L] || 0);
+      opts = { assist };
+    }
+    battle = E.newBattle(L, skillsForBattle(), save.unlocked, opts);
+    paused = false; ready = true; shake = 0; hintShown = false; winAge = 0; vfx = []; floaters = []; coachOn = false;
     show('battle');
-    $('hud-level').textContent = 'LEVEL ' + L;
+    $('hud-level').textContent = runMode.type === 'daily' ? 'DAILY' : runMode.type === 'endless' ? 'WAVE ' + runMode.wave : 'LEVEL ' + L;
     const badge = $('hud-kind');
     badge.textContent = kind === 'boss' ? 'BOSS' : kind === 'mini' ? 'MINI BOSS' : '';
     badge.className = 'badge ' + kind;
     $('ov-result').classList.add('hidden');
     $('ov-pause').classList.add('hidden');
+    $('coach').classList.add('hidden');
     buildUnitBar();
-    $('btn-phase').classList.toggle('hidden', battle.stats.phaseDur <= 0);
+    buildAbilities();
     refreshSpeedButton();
-    bgCanvas = makeBackground(kind);
+    bgCanvas = makeBackground(kind, L);
     fitCanvas();
     showReady();
     M.setMode('menu', 1);
@@ -504,25 +702,45 @@
     const colored = (k) => `<b style="color:${E.UNITS[k].color}">${E.UNITS[k].name}</b>`;
     const exactTxt = mix.map(([k, pct]) => `<b style="color:${E.UNITS[k].color}">${pct}% ${E.UNITS[k].name}</b>`).join(', ');
     const rankTxt = mix.slice().sort((x, y) => y[1] - x[1]).map(([k]) => colored(k)).join(', ');
+    const special = runMode.type !== 'campaign';
     // The hint gets vaguer as you climb: exact split, then a ranking, then only on request.
     let hintBlock;
-    if (level < 10) hintBlock = `<p>Best way to spend your coins: ${exactTxt}. When the coins are gone you cannot send more.</p>`;
-    else if (level < 30) hintBlock = `<p>Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.</p>`;
+    if (!special && level < 10) hintBlock = `<p>Best way to spend your coins: ${exactTxt}. When the coins are gone you cannot send more.</p>`;
+    else if (special || level < 30) hintBlock = `<p>Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.</p>`;
     else hintBlock = `<p id="hint-box">When the coins are gone you cannot send more. <button id="btn-hint" class="btn ghost tiny">Show hint</button></p>`;
     const fresh = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === level);
-    const newUnitTxt = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
+    const newUnitTxt = fresh && !special ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
     const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS' : 'LEVEL';
     const bossTxt = lv.kind === 'boss' ? 'The castle pulses at units near it. Two Guardians hit anything.'
       : lv.kind === 'mini' ? 'The castle pulses at units near it. A Guardian hits anything.' : '';
-    $('ov-ready').innerHTML = `<h2>${kindTxt} ${level}</h2>
+    const rule = lv.bossRule ? E.BOSS_RULES[lv.bossRule] : null;
+    const w = E.worldOf(level);
+    const worldLine = `<div class="small" style="color:rgb(${WORLD_PAL[w][0]});letter-spacing:3px">WORLD ${w + 1} &middot; ${E.WORLD_NAMES[w].toUpperCase()}</div>`;
+    let modeTxt = '', title = `${kindTxt} ${level}`;
+    if (runMode.type === 'daily') {
+      const m = E.MODIFIERS[runMode.modifier];
+      title = `DAILY &middot; LEVEL ${level}`;
+      modeTxt = `<p style="color:#ffd84d"><b>Daily challenge: ${m.name}.</b> ${m.desc} You get +15% coins. Winning pays ${runMode.reward} shards, once a day.</p>`;
+    } else if (runMode.type === 'endless') {
+      title = `ENDLESS &middot; WAVE ${runMode.wave}`;
+      modeTxt = `<p style="color:#ffd84d"><b>Endless Siege.</b> Towers and castle are ${Math.round((battle.mult - 1) * 100)}% tougher than normal. Lose once and the run ends. Your best: ${save.endless.best} waves.</p>`;
+    }
+    const help = [
+      counts.cryo ? 'Cryo towers slow your lead units. Bulwarks ignore the slow and Rally clears it.' : '',
+      counts.mine ? 'Mines on the road go off under the first units to reach them. Send a few cheap Sprinters ahead, or use Bulwarks, which take half damage.' : '',
+    ].filter(Boolean).map((t) => `<p style="color:#b5f2ff">${t}</p>`).join('');
+    $('ov-ready').innerHTML = `${worldLine}<h2>${title}</h2>
       <div class="chips">${chips}</div>
-      <p>Castle health <b>${lv.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
+      <p>Castle health <b>${battle.castle.max}</b> &middot; Time limit <b>${lv.limit}s</b></p>
+      ${modeTxt}
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
+      ${rule ? `<p style="color:#ff9a9a"><b>${rule.name}.</b> ${rule.desc}</p>` : ''}
+      ${help}
       ${newUnitTxt}
-      ${level === 1 ? '<p style="color:#ffd84d">How to play: you have a limited number of coins and every unit costs some. Tap a unit button, or hold it, to send units. Send them together so the towers cannot stop them all.</p>' : ''}
-      ${level === 3 ? '<p style="color:#ffd84d">From here on, sending units one at a time fails: towers shoot the lead unit and pick them off. <b>Hold</b> the unit button to send everything at once.</p>' : ''}
-      ${assist > 0 ? `<p style="color:#39ff88">Assist: after several losses you get +${Math.round(assist * 100)}% extra coins on this level.</p>` : ''}
-      ${level >= 3 && save.shards >= 3 ? `<p style="color:#ffd84d">You have ${save.shards} unspent shards. Later levels cannot be won without upgrades.</p>` : ''}
+      ${level === 1 && !special ? '<p style="color:#ffd84d">How to play: you have a limited number of coins and every unit costs some. Tap a unit button, or hold it, to send units. Send them together so the towers cannot stop them all.</p>' : ''}
+      ${level === 3 && !special ? '<p style="color:#ffd84d">From here on, sending units one at a time fails: towers shoot the lead unit and pick them off. <b>Hold</b> the unit button to send everything at once.</p>' : ''}
+      ${assist > 0 && !special ? `<p style="color:#39ff88">Assist: after several losses you get +${Math.round(assist * 100)}% extra coins on this level.</p>` : ''}
+      ${level >= 3 && save.shards >= 3 && !special ? `<p style="color:#ffd84d">You have ${save.shards} unspent shards. Later levels cannot be won without upgrades.</p>` : ''}
       ${hintBlock}
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
@@ -535,7 +753,7 @@
         markRecommended(mix);
       };
     }
-    markRecommended(level < 30 ? mix : []);
+    markRecommended(level < 30 || special ? mix : []);
   }
   // Mark the recommended unit buttons so the tip is easy to act on.
   function markRecommended(mix) {
@@ -551,6 +769,20 @@
     $('ov-ready').classList.add('hidden');
     M.setMode('battle', level, battle.lv.kind);
     lastT = performance.now();
+    coachOn = level === 1 && runMode.type === 'campaign' && !save.cleared[1];
+  }
+  // The first level teaches the controls step by step.
+  const ARROW = '<svg class="finger" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffd84d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v15M6 12l6 7 6-7"/></svg>';
+  function updateCoach() {
+    const c = $('coach');
+    if (!coachOn || !battle || battle.status !== 'run' || ready) { c.classList.add('hidden'); return; }
+    let msg = null;
+    if (battle.spent === 0) msg = 'Hold the Sprinter button to send your units!';
+    else if (battle.coins > 0) msg = 'Keep holding until your coins run out.';
+    else if (battle.units.length) msg = 'Now watch them reach the castle!';
+    if (!msg) { coachOn = false; c.classList.add('hidden'); return; }
+    if (c.dataset.msg !== msg) { c.dataset.msg = msg; c.innerHTML = msg + ARROW; }
+    c.classList.remove('hidden');
   }
 
   const UNIT_SVG = {
@@ -586,11 +818,27 @@
     if (!battle || ready || paused || battle.status !== 'run') return;
     if (!E.spawn(battle, key)) M.sfx('deny');
   }
-  function tryPhase() {
-    if (!battle || ready || paused) return;
-    E.usePhase(battle);
+  // Active abilities (Phase Shift, EMP Burst, Rally, Aegis): one button each, shown once unlocked.
+  const ABILITY_INFO = {
+    phase: { label: 'PHASE', color: '#39ff88' },
+    emp: { label: 'EMP', color: '#4d8dff' },
+    rally: { label: 'RALLY', color: '#ffd84d' },
+    aegis: { label: 'AEGIS', color: '#b5f2ff' },
+  };
+  const ABILITY_KEYS = { ' ': 'phase', e: 'emp', r: 'rally', t: 'aegis' };
+  function buildAbilities() {
+    const st = E.abilityState(battle);
+    $('abilities').innerHTML = E.ABILITIES.filter((a) => st[a].unlocked).map((a) =>
+      `<button class="btn ability" data-ab="${a}" style="--c:${ABILITY_INFO[a].color}"><span class="fill"></span><span class="lbl">${ABILITY_INFO[a].label}</span></button>`).join('');
   }
-  $('btn-phase').addEventListener('pointerdown', (e) => { e.preventDefault(); tryPhase(); });
+  function tryAbility(name) {
+    if (!battle || ready || paused) return;
+    E.useAbility(battle, name);
+  }
+  $('abilities').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-ab]');
+    if (b) { e.preventDefault(); tryAbility(b.dataset.ab); }
+  });
   $('btn-pause').onclick = () => setPaused(true);
   $('btn-resume').onclick = () => setPaused(false);
   $('btn-quit1').onclick = () => goMenu('road');
@@ -605,7 +853,7 @@
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('keydown', (e) => {
     if (!$('screen-battle').classList.contains('active') || !battle) return;
-    if (e.key === ' ') { e.preventDefault(); tryPhase(); return; }
+    if (ABILITY_KEYS[e.key.toLowerCase()]) { e.preventDefault(); tryAbility(ABILITY_KEYS[e.key.toLowerCase()]); return; }
     if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { setPaused(!paused); return; }
     if (e.key === 'f' || e.key === 'F') { cycleSpeed(); return; }
     if (e.key === 'm' || e.key === 'M') { setMuted(!M.muted); return; }
@@ -630,61 +878,124 @@
     if (history.state && history.state.b) { ignorePop = true; try { history.back(); } catch (e) { ignorePop = false; } }
   }
 
+  const KILLER_NAMES = { cannon: 'Cannons', laser: 'Lasers', pulse: 'Pulse towers', guardian: 'Guardians', castle: 'the castle pulse', cryo: 'Cryo towers', mine: 'Mines', other: 'towers' };
+  // Tells the player what actually happened, with a suggestion that fits the units they have.
+  function reportHtml(win, stars) {
+    const r = battle.report;
+    const sent = Object.values(r.sent).reduce((a, b) => a + b, 0);
+    const killed = Object.values(r.killedBy).reduce((a, b) => a + b, 0);
+    const spentPct = battle.coins0 ? Math.round(battle.spent / battle.coins0 * 100) : 0;
+    const have = (k) => battle.stats.unit[k].unlocked;
+    let lines = [`Sent <b>${sent}</b> units, <b>${r.arrived}</b> reached the castle, <b>${killed}</b> were destroyed. Coins used: <b>${spentPct}%</b>.`];
+    if (win) {
+      if (runMode.type === 'campaign' && stars < 3) lines.push(stars === 1 ? 'Win with 85% of your coins or less for a second star, 65% for a third.' : 'Win with 65% of your coins or less for the third star.');
+    } else {
+      const top = Object.keys(r.killedBy).sort((a, b) => r.killedBy[b] - r.killedBy[a])[0];
+      if (top) {
+        const n = r.killedBy[top];
+        const advice = {
+          cannon: have('sprinter') ? 'Sprinters take half damage from Cannons.' : '',
+          laser: have('bulwark') ? 'Bulwarks resist Lasers, and Phantoms are weak to them.' : 'Lasers are shooting your units one by one: Aegis or Phase Shift can help.',
+          pulse: have('phantom') ? 'Phantoms resist Pulse towers, and Sprinters are weak to them. Pulse hits several units at once, so spread your wave out.' : 'Pulse towers hit several units at once, so spread your wave out.',
+          guardian: 'Guardians ignore resistances. Medics, Aegis and EMP Burst help against them.',
+          castle: 'The castle pulse hit them at the end. Phase Shift or Aegis during the last stretch helps.',
+          cryo: 'Cryo towers slowed them down under fire. Rally clears slows, and Bulwarks ignore them.',
+          mine: 'Mines hit the first units on the road. Send two or three cheap Sprinters ahead to set them off, or use Bulwarks (half damage).',
+          other: '',
+        }[top];
+        lines.push(`<b>${KILLER_NAMES[top] || top}</b> destroyed ${n} of your units. ${advice}`);
+      }
+      if (r.wasted > 0) lines.push(`<b>${r.wasted}</b> units reached the castle while its shield was up and did nothing. The shield is up for 4 seconds out of every 14: time your wave to arrive when it drops.`);
+      if (battle.loseReason === 'time') lines.push('Time ran out: faster or more units are needed.');
+      const left = Math.round(battle.castle.hp / battle.castle.max * 100);
+      lines.push(`The castle had <b>${left}%</b> health left.`);
+    }
+    return `<div class="report">${lines.join('<br>')}</div>`;
+  }
+  const starsSvg = (n) => `<div class="stars-line">${[1, 2, 3].map((i) => `<svg width="30" height="30" viewBox="-12 -12 24 24" style="margin:0 3px"><polygon points="${starPoints(0, 0, 11)}" fill="${i <= n ? '#ffd84d' : '#3b3f66'}" stroke="none"/></svg>`).join('')}</div>`;
+
   function finish() {
     if (!battle) return;
     const win = battle.status === 'win';
-    const first = win && !save.cleared[level];
-    const baseReward = win ? E.shardReward(level, first) : E.failReward(level, 1 - battle.castle.hp / battle.castle.max);
-    const reward = Math.max(1, Math.round(baseReward * battle.stats.shardMul));
-    save.shards += reward;
-    if (win) {
-      save.cleared[level] = true;
-      save.unlocked = Math.max(save.unlocked, level + 1);
-      delete save.fails[level];
+    const mode = runMode.type;
+    const mul = battle.stats.shardMul;
+    let reward = 0, bonusTxt = '', headline, message, stars = 0, grants = [], buttons = '', finished = false, extra = '';
+    if (mode === 'campaign') {
+      const first = win && !save.cleared[level];
+      const base = win ? E.shardReward(level, first) : E.failReward(level, 1 - battle.castle.hp / battle.castle.max);
+      reward = Math.max(1, Math.round(base * mul));
+      if (win) {
+        stars = E.starsFor(battle);
+        const prev = save.stars[level] || (save.cleared[level] ? 1 : 0);
+        const gained = Math.max(0, stars - Math.max(prev, 1));
+        if (stars > prev) save.stars[level] = stars;
+        if (gained > 0) { const b = Math.round(Math.ceil(E.shardReward(level, true) * 0.2) * gained * mul); reward += b; bonusTxt = ` (includes ${b} for ${gained} new star${gained > 1 ? 's' : ''})`; M.sfx('star'); }
+        save.cleared[level] = true;
+        save.unlocked = Math.max(save.unlocked, level + 1);
+        delete save.fails[level];
+        Object.keys(E.SPEED_UNLOCK).forEach((k) => { if (E.SPEED_UNLOCK[k] === level) save.speeds[k] = true; });
+        grants = claimGrants();
+      } else {
+        save.fails[level] = (save.fails[level] || 0) + 1;
+      }
+      finished = win && level >= E.MAX_LEVEL;
+      headline = win ? (finished ? 'ALL CASTLES FALL' : 'CASTLE DESTROYED') : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP');
+      message = win ? (finished ? 'Level 100 cleared!' : 'Level ' + level + ' cleared!') : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left.' : 'The castle held out.');
+      const newSpeed = win && first ? Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === level) : null;
+      if (newSpeed) extra += `<p style="color:#39ff88"><b>${newSpeed}x speed unlocked!</b> Use the speed button in the corner of the battlefield.</p>`;
+      extra += grants.map((g) => `<p style="color:${E.UNITS[g.unit].color}">New unit: <b>${E.UNITS[g.unit].name}</b> unlocks on level ${E.UNLOCK_LEVEL[g.unit]}! Training grant: <b>+${g.shards} shards</b> to upgrade it.</p>`).join('');
+      if (finished) extra += '<p style="color:#39ff88"><b>CAMPAIGN COMPLETE!</b> You destroyed all 100 castles. Try the Endless Siege on the road screen, or Overclock in the Skills tab.</p>';
+      if (win && level <= 2) extra += '<p style="color:#ffd84d">Tip: spend your shards on <b>Hull</b> and <b>Power</b> for your units first, in the Skills tab.</p>';
+      if (!win && (save.fails[level] || 0) === 2) extra += '<p style="color:#39ff88">One more loss and you get extra coins on this level.</p>';
+      buttons = (win && !finished ? '<button id="btn-next" class="btn">Next level</button>' : '') + `<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button><button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button>`;
+    } else if (mode === 'daily') {
+      const today = todayKey();
+      const already = save.daily.date === today && save.daily.done;
+      if (win && !already) { reward = Math.round(runMode.reward * mul); save.daily.done = true; M.sfx('star'); }
+      headline = win ? 'DAILY CLEARED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP');
+      message = win ? (already ? 'Cleared again. The daily bonus was already paid today.' : 'Daily challenge cleared!') : 'You can try the daily challenge as many times as you like.';
+      buttons = '<button id="btn-retry" class="btn">Retry</button><button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button>';
     } else {
-      save.fails[level] = (save.fails[level] || 0) + 1;
+      const wave = runMode.wave;
+      if (win) { reward = Math.round((E.shardReward(level, true) * 0.5 + wave) * mul); if (wave > save.endless.best) save.endless.best = wave; }
+      headline = win ? 'WAVE ' + wave + ' CLEARED' : 'ENDLESS OVER';
+      message = win ? 'Wave ' + wave + ' done. The next one is stronger.' : `You cleared ${wave - 1} wave${wave === 2 ? '' : 's'}. Best: ${save.endless.best}.`;
+      buttons = (win ? '<button id="btn-next" class="btn">Next wave</button>' : '<button id="btn-retry" class="btn">New run</button>') + '<button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button>';
     }
-    const grants = win ? claimGrants() : [];
+    save.shards += reward;
     persist();
-    M.sfx(win ? 'win' : 'lose');
+    if (!win) M.sfx('lose');
     M.setMode('menu', 1);
-    const finished = win && level >= E.MAX_LEVEL;
-    const next = win && !finished ? `<button id="btn-next" class="btn">Next level</button>` : '';
-    const fresh = null;
-    const newSpeed = win && first ? Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === level) : null;
-    const speedNow = newSpeed ? `<p style="color:#39ff88"><b>${newSpeed}x speed unlocked!</b> Use the speed button in the corner of the battlefield.</p>` : '';
-    const unlockedNow = grants.map((g) => `<p style="color:${E.UNITS[g.unit].color}">New unit: <b>${E.UNITS[g.unit].name}</b> unlocks on level ${E.UNLOCK_LEVEL[g.unit]}! Training grant: <b>+${g.shards} shards</b> to upgrade it.</p>`).join('')
-      + (finished ? '<p style="color:#39ff88"><b>CAMPAIGN COMPLETE!</b> You destroyed all 100 castles. You can replay any level for shards.</p>' : '');
-    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (finished ? 'ALL CASTLES FALL' : 'CASTLE DESTROYED') : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
-      <p>${win ? (finished ? 'Level 100 cleared!' : 'Level ' + level + ' cleared!') : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
-      ${unlockedNow}
-      ${speedNow}
-      ${win && level <= 2 ? '<p style="color:#ffd84d">Tip: spend your shards on <b>Hull</b> and <b>Power</b> for your units first, in the Skills tab.</p>' : ''}
-      ${!win && (save.fails[level] || 0) === 2 ? '<p style="color:#39ff88">One more loss and you get extra coins on this level.</p>' : ''}
-      <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (for the damage you dealt)' : ''} &middot; total ${save.shards}</p>
-      <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
-      <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
+    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${headline}</h2>
+      <p>${message}</p>
+      ${win && mode === 'campaign' ? starsSvg(stars) : ''}
+      ${extra}
+      ${reportHtml(win, stars)}
+      <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${mode === 'campaign' && win && !(stars > 0 && bonusTxt === '') ? '' : ''}${bonusTxt}${mode === 'campaign' && !win ? ' (for the damage you dealt)' : ''} &middot; total ${save.shards}</p>
+      ${!win && mode === 'campaign' ? '<p>Upgrade your units in Skills, pick the units that resist the towers, and send them together.</p>' : ''}
+      <div class="row">${buttons}</div>`;
     $('ov-result').classList.remove('hidden');
-    if (next) $('btn-next').onclick = () => startLevel(level + 1);
-    $('btn-retry').onclick = () => startLevel(level);
+    if ($('btn-next')) $('btn-next').onclick = () => (mode === 'endless' ? startLevel(endlessLevel(runMode.wave + 1), { type: 'endless', wave: runMode.wave + 1 }) : startLevel(level + 1));
+    if ($('btn-retry')) $('btn-retry').onclick = () => (mode === 'endless' ? startLevel(endlessLevel(1), { type: 'endless', wave: 1 }) : startLevel(level, runMode));
     $('btn-skills').onclick = () => goMenu('tree');
     $('btn-levels').onclick = () => goMenu('road');
   }
 
   // ---------- Game speed ----------
-  // 2x unlocks after beating level 20 and 4x after beating level 40. The button cycles through what is unlocked.
+  // 2x unlocks after beating level 20 and 4x after beating level 40 (and stays unlocked after an Overclock).
+  const speedList = () => [1].concat(save.speeds[2] ? [2] : [], save.speeds[4] ? [4] : []);
   function currentSpeed() {
-    const ok = E.speedsAvailable(save.cleared);
+    const ok = speedList();
     return ok.includes(settings.speed) ? settings.speed : 1;
   }
   function refreshSpeedButton() {
-    const ok = E.speedsAvailable(save.cleared);
+    const ok = speedList();
     $('btn-speed').classList.toggle('hidden', ok.length < 2);
     $('btn-speed').textContent = currentSpeed() + 'x';
     $('btn-speed').classList.toggle('fast', currentSpeed() > 1);
   }
   function cycleSpeed() {
-    const ok = E.speedsAvailable(save.cleared);
+    const ok = speedList();
     if (ok.length < 2) return;
     settings.speed = ok[(ok.indexOf(currentSpeed()) + 1) % ok.length];
     persistSettings();
@@ -693,17 +1004,26 @@
   $('btn-speed').addEventListener('pointerdown', (e) => { e.preventDefault(); cycleSpeed(); });
 
   // ---------- Rendering ----------
-  const PAL = {
-    normal: ['0,240,255', '255,43,214'],
-    mini: ['255,154,31', '255,43,214'],
-    boss: ['255,51,85', '165,107,255'],
-  };
-  function makeBackground(kind) {
+  // Ten worlds, ten colour schemes: [road and grid colour, glow colour]. Mini bosses and bosses keep their warning colours.
+  const WORLD_PAL = [
+    ['0,240,255', '255,43,214'], ['57,255,136', '0,240,255'], ['255,216,77', '255,43,214'], ['77,141,255', '57,255,136'], ['255,120,60', '165,107,255'],
+    ['255,216,150', '255,60,160'], ['180,220,255', '120,100,255'], ['255,43,214', '0,240,255'], ['90,255,220', '255,216,77'], ['165,107,255', '255,51,85'],
+  ];
+  function palFor(kind, L) {
+    if (kind === 'mini') return ['255,154,31', '255,43,214'];
+    if (kind === 'boss') return ['255,51,85', '165,107,255'];
+    return WORLD_PAL[E.worldOf(L)];
+  }
+  function unitColor(u) {
+    const c = cosOf('units', styleOf().units).colors;
+    return (c && c[u.key]) || u.color;
+  }
+  function makeBackground(kind, L) {
     const w = isPortrait() ? E.H : E.W, h = isPortrait() ? E.W : E.H;
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const g = c.getContext('2d');
-    const [a, b] = PAL[kind];
+    const [a, b] = palFor(kind, L);
     g.fillStyle = '#05010f'; g.fillRect(0, 0, w, h);
     const grd = g.createRadialGradient(w / 2, h / 2, 50, w / 2, h / 2, Math.max(w, h) * 0.7);
     grd.addColorStop(0, `rgba(${b},0.10)`); grd.addColorStop(1, 'rgba(0,0,0,0)');
@@ -725,7 +1045,8 @@
 
   function drawPath(lv, time) {
     const pts = lv.path.pts;
-    const [a] = PAL[lv.kind];
+    const roadRgb = cosOf('roads', styleOf().road).rgb;
+    const a = roadRgb || palFor(lv.kind, lv.L)[0];
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -741,9 +1062,10 @@
   function drawTower(t, time, sc) {
     const col = E.TOWERS[t.type].color;
     ctx.save();
+    if (battle && battle.empT > 0) ctx.globalAlpha = 0.3; // EMP Burst: the tower is offline
     ctx.translate(t.x, t.y);
-    ctx.beginPath(); ctx.arc(0, 0, t.range, 0, TAU);
-    ctx.fillStyle = hexA(col, 0.04); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, t.mine ? t.blast : t.range, 0, TAU);
+    ctx.fillStyle = hexA(col, t.mine ? 0.02 : 0.04); ctx.fill();
     ctx.strokeStyle = hexA(col, 0.2); ctx.lineWidth = 1.5; ctx.stroke();
     ctx.scale(sc, sc);
     glow(col, t.flash > 0 ? 28 : 12);
@@ -755,6 +1077,14 @@
     } else if (t.type === 'laser') {
       ctx.rotate(t.angle);
       ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-10, 10); ctx.lineTo(-10, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (t.type === 'cryo') {
+      for (let i = 0; i < 3; i++) { const an = i * Math.PI / 3 + time * 0.4; ctx.beginPath(); ctx.moveTo(Math.cos(an) * 13, Math.sin(an) * 13); ctx.lineTo(-Math.cos(an) * 13, -Math.sin(an) * 13); ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(0, 0, 4, 0, TAU); ctx.fill(); ctx.stroke();
+    } else if (t.type === 'mine') {
+      if (!t.armed) { ctx.globalAlpha *= 0.35; ctx.setLineDash([3, 3]); }
+      const pr = 7 + (t.armed ? Math.sin(time * 6) * 1.5 : 0);
+      ctx.beginPath(); ctx.moveTo(0, -pr); ctx.lineTo(pr, 0); ctx.lineTo(0, pr); ctx.lineTo(-pr, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 2, 0, TAU); ctx.fillStyle = col; ctx.fill(); ctx.setLineDash([]);
     } else if (t.type === 'pulse') {
       ctx.beginPath(); ctx.arc(0, 0, 11, 0, TAU); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.arc(0, 0, 5 + 2 * Math.sin(time * 4), 0, TAU); ctx.stroke();
@@ -772,13 +1102,27 @@
     const ang = Math.atan2(nxt.y - u.y, nxt.x - u.x);
     // Units sent together would sit on top of each other, so each one gets a small, fixed sideways offset.
     const off = ((u.id * 37) % 17) - 8;
+    const trail = styleOf().trail;
+    if (trail !== 'none' && u.s > 4) {
+      const tcol = unitColor(u);
+      const behind = (d) => { const q = E.posAt(s.lv.path, Math.max(0, u.s - d)); return { x: q.x - Math.sin(ang) * off, y: q.y + Math.cos(ang) * off }; };
+      if (trail === 'comet') {
+        const q = behind(22);
+        const grad = ctx.createLinearGradient(u.x, u.y, q.x, q.y);
+        grad.addColorStop(0, hexA(tcol, 0.7)); grad.addColorStop(1, hexA(tcol, 0));
+        ctx.strokeStyle = grad; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off); ctx.lineTo(q.x, q.y); ctx.stroke();
+      } else {
+        [6, 12, 18].forEach((d, i) => { const q = behind(d + (u.id % 3)); ctx.fillStyle = hexA(tcol, 0.55 - i * 0.18); ctx.beginPath(); ctx.arc(q.x, q.y, 2.2 - i * 0.4, 0, TAU); ctx.fill(); });
+      }
+    }
     ctx.save(); ctx.translate(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off);
-    const col = u.hitT > 0 ? '#ffffff' : u.color;
+    const ucol = unitColor(u);
+    const col = u.hitT > 0 ? '#ffffff' : ucol;
     if (u.heal > 0) {
       ctx.beginPath(); ctx.arc(0, 0, u.healRange, 0, TAU); ctx.strokeStyle = hexA('#39ff88', 0.15); ctx.lineWidth = 1.5; ctx.stroke();
     }
     ctx.scale(sc, sc);
-    glow(col, 12); ctx.strokeStyle = col; ctx.fillStyle = hexA(u.color, 0.35); ctx.lineWidth = 2;
+    glow(col, 12); ctx.strokeStyle = col; ctx.fillStyle = hexA(ucol, 0.35); ctx.lineWidth = 2;
     ctx.beginPath();
     if (u.key === 'sprinter') { ctx.rotate(ang); ctx.moveTo(u.r, 0); ctx.lineTo(-u.r, u.r * 0.8); ctx.lineTo(-u.r * 0.5, 0); ctx.lineTo(-u.r, -u.r * 0.8); ctx.closePath(); }
     else if (u.key === 'bulwark') { ctx.rect(-u.r, -u.r, u.r * 2, u.r * 2); }
@@ -801,6 +1145,7 @@
     const c = s.castle, lv = s.lv;
     const col = c.flash > 0 ? '#ffffff' : '#ff3355';
     ctx.save(); ctx.translate(c.x, c.y);
+    if (s.status === 'win') ctx.globalAlpha = Math.max(0, 1 - winAge / 0.9); // the castle fades as it blows up
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0); // draw the castle upright
     if (shake > 0 && !reduceMotion) ctx.translate((Math.random() - 0.5) * 6, 0);
     const k = 1.1;
@@ -813,6 +1158,10 @@
     ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.arc(0, 8, 10, Math.PI, 0); ctx.lineTo(10, r); ctx.lineTo(-10, r); ctx.closePath(); ctx.stroke();
     noGlow();
+    // boss rules, shown on the castle itself
+    if (c.shielded) { ctx.beginPath(); ctx.arc(0, 0, 58, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 3; ctx.stroke(); }
+    if (c.rule === 'overcharge' && c.hp < c.max * 0.5) { ctx.beginPath(); ctx.arc(0, 0, 52 + 3 * Math.sin(clock * 8), 0, TAU); ctx.strokeStyle = 'rgba(255,51,85,0.8)'; ctx.lineWidth = 3; ctx.stroke(); }
+    if (c.rule === 'repair' && c.hp < c.max) { ctx.beginPath(); ctx.arc(0, 0, 50, 0, TAU); ctx.strokeStyle = 'rgba(57,255,136,0.35)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); }
     ctx.beginPath(); ctx.arc(0, 0, 44, -Math.PI / 2, -Math.PI / 2 + TAU * (c.hp / c.max));
     ctx.strokeStyle = '#ff2bd6'; ctx.lineWidth = 3; ctx.stroke();
     ctx.restore();
@@ -844,6 +1193,37 @@
     }
   }
 
+  function drawVfx(dt) {
+    for (const f of vfx) {
+      f.t += dt;
+      const a = f.t - f.delay;
+      if (a < 0) continue;
+      const k = a / f.life;
+      if (k >= 1) continue;
+      if (f.k === 'ring') {
+        glow('#ffd84d', 14); ctx.strokeStyle = hexA('#ffd84d', 1 - k); ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(f.x, f.y, Math.max(0, 10 + (f.r1 - 10) * k), 0, TAU); ctx.stroke(); noGlow();
+      } else {
+        glow('#ff9a3d', 8); ctx.fillStyle = hexA('#ffcf6b', 1 - k);
+        ctx.beginPath(); ctx.arc(f.x + f.vx * a, f.y + f.vy * a, 3 * (1 - k) + 0.5, 0, TAU); ctx.fill(); noGlow();
+      }
+    }
+    vfx = vfx.filter((f) => f.t - f.delay < f.life);
+  }
+  // damage numbers where units hit the castle: drawn in screen space so the text is never mirrored
+  function drawFloaters(dt) {
+    const port = isPortrait();
+    for (const f of floaters) {
+      f.t += dt;
+      const sx = port ? f.y : f.x, sy = port ? f.x : f.y;
+      ctx.save(); ctx.globalAlpha = Math.max(0, 1 - f.t / 0.8);
+      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#ff3355'; ctx.lineWidth = 3; ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'center';
+      ctx.strokeText(f.text, sx, sy - 40 * f.t); ctx.fillText(f.text, sx, sy - 40 * f.t);
+      ctx.restore();
+    }
+    floaters = floaters.filter((f) => f.t < 0.8);
+  }
+
   function render(time, dt) {
     const s = battle;
     const base = pixelRatio * dispScale;
@@ -855,6 +1235,7 @@
     sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
     ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
 
+    drawFloaters(dt);
     // world space: landscape as-is, portrait transposed (x,y)->(y,x) so the road runs top to bottom
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0);
     const sc = spriteScale();
@@ -866,30 +1247,54 @@
     drawCastle(s);
     s.units.forEach((u) => drawUnit(u, s, sc));
     drawFx(s);
-    if (s.phaseT > 0) {
+    drawVfx(dt);
+    // a coloured frame while an ability is running: green Phase Shift, blue EMP Burst, gold Rally
+    const frames = [[s.phaseT, 'rgba(57,255,136,0.6)'], [s.empT, 'rgba(77,141,255,0.7)'], [s.rallyT, 'rgba(255,216,77,0.7)']].filter((f) => f[0] > 0);
+    if (frames.length) {
       ctx.setTransform(base, 0, 0, base, 0, 0);
-      ctx.strokeStyle = 'rgba(57,255,136,0.6)'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, lw - 6, lh - 6);
+      frames.forEach((f, i) => { ctx.strokeStyle = f[1]; ctx.lineWidth = 6; ctx.strokeRect(3 + i * 7, 3 + i * 7, lw - 6 - i * 14, lh - 6 - i * 14); });
     }
   }
 
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---------- Main loop ----------
+  let vibT = 0;
   let hitSfxT = 0, killSfxT = 0, spawnSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
+  // Vibration is a setting (on by default) and quietly does nothing where the device cannot do it.
+  function vibrate(pattern) {
+    if (settings.vibrate === false || !navigator.vibrate) return;
+    try { navigator.vibrate(pattern); } catch (e) { /* not supported */ }
+  }
+  // The castle blows apart when it falls: rings plus a spray of sparks.
+  function explodeCastle(s) {
+    for (let i = 0; i < 4; i++) vfx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, t: 0, delay: i * 0.12, life: 0.7, r1: 150 + i * 20 });
+    for (let i = 0; i < 28; i++) {
+      const an = Math.random() * TAU, sp = 90 + Math.random() * 230;
+      vfx.push({ k: 'spark', x: s.castle.x, y: s.castle.y, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, t: 0, delay: 0, life: 0.7 + Math.random() * 0.5 });
+    }
+  }
   function processEvents(s) {
     const now = performance.now();
     for (const ev of s.events) {
       switch (ev.type) {
         case 'spawn':
           if (now - spawnSfxT > 70) {
-            spawnSfxT = now; M.sfx('spawn');
+            spawnSfxT = now; M.sfx('spawn_' + ev.key);
             $('hud-coins').classList.remove('pop'); void $('hud-coins').offsetWidth; $('hud-coins').classList.add('pop');
           }
           break;
         case 'shot': if (now - hitSfxT > 90) { hitSfxT = now; M.sfx('hit'); } break;
         case 'kill': if (now - killSfxT > 60) { killSfxT = now; M.sfx('kill'); } break;
-        case 'castle': M.sfx('castle'); shake = 0.15; break;
-        case 'phase': M.sfx('phase'); break;
+        case 'castle':
+          M.sfx('castle'); shake = 0.15;
+          if (now - vibT > 160) { vibT = now; vibrate(12); }
+          if (ev.dmg) floaters.push({ x: s.castle.x + (Math.random() - 0.5) * 30, y: s.castle.y - 36, t: 0, text: '-' + Math.round(ev.dmg) });
+          break;
+        case 'win': M.sfx('win'); vibrate([60, 50, 140]); explodeCastle(s); break;
+        case 'lose': vibrate(220); break;
+        case 'phase': case 'emp': case 'rally': case 'aegis': M.sfx(ev.type); break;
+        case 'blocked': M.sfx('deny'); break;
         default: break;
       }
     }
@@ -904,7 +1309,12 @@
     $('hud-time').classList.toggle('low', left <= 10);
     const pct = Math.max(0, s.castle.hp / s.castle.max);
     $('hud-hp').style.width = (pct * 100).toFixed(1) + '%';
-    $('hud-hp-text').textContent = Math.ceil(s.castle.hp) + ' / ' + s.castle.max;
+    const rule = s.castle.rule;
+    let ruleTxt = '';
+    if (rule === 'shield') ruleTxt = s.castle.shielded ? ' · SHIELD UP' : ' · SHIELD IN ' + Math.max(1, Math.ceil(10 - (s.t % 14))) + 's';
+    else if (rule === 'overcharge') ruleTxt = s.castle.hp < s.castle.max * 0.5 ? ' · OVERCHARGED' : ' · OVERCHARGE <50%';
+    else if (rule === 'repair') ruleTxt = ' · SELF-REPAIR';
+    $('hud-hp-text').textContent = Math.ceil(s.castle.hp) + ' / ' + s.castle.max + ruleTxt;
     $('coins').textContent = s.coins;
     $('units-alive').textContent = s.units.length ? s.units.length + ' out' : '';
     const key = s.coins + '|' + Object.keys(s.stats.unit).length;
@@ -912,15 +1322,16 @@
       lastHud = key;
       document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('poor', s.coins < E.UNITS[b.dataset.unit].cost));
     }
+    updateCoach();
     const nudge = level === 1 && !s.units.length && s.t < 25;
     document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('hint', nudge && s.coins >= E.UNITS[b.dataset.unit].cost));
-    const pb = $('btn-phase');
-    if (s.stats.phaseDur > 0) {
-      const frac = s.phaseCdT / s.stats.phaseCd;
-      pb.querySelector('.fill').style.width = ((1 - frac) * 100) + '%';
-      pb.classList.toggle('ready', s.phaseCdT <= 0);
-      pb.querySelector('.lbl').textContent = s.phaseT > 0 ? 'ACTIVE!' : (s.phaseCdT > 0 ? 'PHASE ' + Math.ceil(s.phaseCdT) + 's' : 'PHASE');
-    }
+    const st = E.abilityState(s);
+    document.querySelectorAll('#abilities [data-ab]').forEach((b) => {
+      const a = b.dataset.ab, x = st[a], info = ABILITY_INFO[a];
+      b.querySelector('.fill').style.width = ((1 - x.cd / x.max) * 100) + '%';
+      b.classList.toggle('ready', x.cd <= 0);
+      b.querySelector('.lbl').textContent = x.active ? 'ACTIVE!' : (x.cd > 0 ? info.label + ' ' + Math.ceil(x.cd) + 's' : info.label);
+    });
   }
 
   // Drop glow effects and resolution if the device cannot keep up.
@@ -938,6 +1349,7 @@
     const dt = Math.max(0, Math.min(0.05, raw));
     lastT = now;
     clock += dt;
+    winAge = battle.status === 'win' ? winAge + dt : 0;
     if (!ready && !paused && battle.status === 'run') {
       // At 2x and 4x the simulation runs several small steps per frame, so fights play out exactly as at 1x, only faster.
       let left = dt * currentSpeed();
@@ -945,7 +1357,7 @@
       processEvents(battle);
       if (shake > 0) shake -= dt;
       adaptQuality(raw);
-      if (battle.status !== 'run') setTimeout(finish, 600);
+      if (battle.status !== 'run') setTimeout(finish, battle.status === 'win' ? 1100 : 600);
     }
     render(clock, paused || ready ? 0 : dt);
     updateHud();
@@ -954,6 +1366,7 @@
 
   // ---------- Boot ----------
   M.muted = settings.muted;
+  M.setVolumes(settings.musicVol / 100, settings.sfxVol / 100);
   const lateGrants = claimGrants();
   applyOrientation();
   syncQuickButtons();

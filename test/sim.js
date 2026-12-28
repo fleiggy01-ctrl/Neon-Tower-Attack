@@ -56,6 +56,63 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
   ok('the campaign is 100 levels and every new unit comes with a training grant');
 }
 
+// --- new towers, boss rules, abilities, worlds, stars, report
+{
+  // Cryo slows, Bulwark ignores it
+  const mk = (key) => {
+    const b = E.newBattle(1, {}, 99, { coins: 50, rng: () => 0.99 });
+    E.spawn(b, key);
+    const u = b.units[0]; u.s = 5;
+    const t = b.towers[0];
+    t.type = 'cryo'; t.slow = true; t.x = u.x + 3; t.y = u.y; t.cd = 0; t.range = 100; t.rate = 1; t.dmg = 1; t.aoe = false; t.mine = false;
+    b.towers.slice(1).forEach((o) => { o.cd = 99; });
+    E.step(b, 0.01);
+    return u;
+  };
+  assert(mk('sprinter').slowT > 0, 'cryo slows a sprinter');
+  assert(!(mk('bulwark').slowT > 0), 'a bulwark shrugs off the slow');
+  // Mine: blows up once, then re-arms later
+  const mb = E.newBattle(1, {}, 99, { coins: 50, rng: () => 0.99 });
+  E.spawn(mb, 'sprinter'); const mu = mb.units[0]; mu.s = 200;
+  mb.towers.forEach((o) => { o.cd = 99; });
+  const mine = mb.towers[0]; Object.assign(mine, { type: 'mine', mine: true, armed: true, rearm: 0, x: 0, y: 0, range: 16, blast: 55, dmg: 5, dt: 'omni', aoe: false, slow: false });
+  const p0 = E.posAt(mb.lv.path, 200); mine.x = p0.x; mine.y = p0.y;
+  const hp0 = mu.hp; E.step(mb, 0.01);
+  assert(mu.hp < hp0 && !mine.armed, 'the mine goes off under a unit');
+  const hp1 = mu.hp; E.step(mb, 0.01);
+  assert(mu.hp === hp1, 'and not twice in a row');
+  // EMP stops every tower, Rally speeds units up, Aegis shields
+  const ab = E.newBattle(1, { emp: 2, rally: 2, aegis: 2 }, 99, { coins: 50, rng: () => 0.99 });
+  E.spawn(ab, 'sprinter'); const au = ab.units[0];
+  assert(E.useAbility(ab, 'emp') && E.useAbility(ab, 'rally') && E.useAbility(ab, 'aegis'), 'abilities fire');
+  assert(!E.useAbility(ab, 'emp'), 'and then wait for their cooldown');
+  assert(au.shield > 0, 'aegis shielded the unit');
+  const x0 = au.s; E.step(ab, 0.1);
+  assert(Math.abs((au.s - x0) - E.UNITS.sprinter.speed * 1.5 * 0.1) < 1e-6, 'rally makes units 50% faster');
+  const towerHp = ab.towers.map((t) => t.cd);
+  E.step(ab, 0.3);
+  assert(ab.report.killedBy.laser === undefined && ab.units[0].hp === ab.units[0].max, 'towers are offline during an EMP');
+  // boss rules
+  assert.deepStrictEqual([10, 20, 30, 40].map((L) => E.makeLevel(L).bossRule), ['shield', 'overcharge', 'repair', 'shield']);
+  assert.strictEqual(E.makeLevel(5).bossRule, 'repair');
+  assert.strictEqual(E.makeLevel(7).bossRule, null);
+  const sh = E.newBattle(10, {}, 99, { coins: 50, rng: () => 0.99 });
+  E.spawn(sh, 'sprinter'); sh.t = 11; sh.units[0].s = sh.lv.path.len + 1; sh.towers.forEach((o) => { o.cd = 99; });
+  const chp = sh.castle.hp; E.step(sh, 0.01);
+  assert.strictEqual(sh.castle.hp, chp, 'a shielded castle takes nothing');
+  assert.strictEqual(sh.report.wasted, 1);
+  // endless waves, modifiers, stars
+  const e0 = E.newBattle(30, {}, 99, { rng: () => 0.5 }), e5 = E.newBattle(30, {}, 99, { rng: () => 0.5, endless: 5 });
+  assert(Math.abs(e5.castle.max / e0.castle.max - Math.pow(E.ENDLESS_STEP, 5)) < 0.001 && e5.towers[0].dmg > e0.towers[0].dmg);
+  const fr = E.newBattle(30, {}, 99, { rng: () => 0.5, modifier: 'fragile' });
+  assert(Math.abs(fr.stats.unit.sprinter.hp / e0.stats.unit.sprinter.hp - 0.75) < 1e-9);
+  const w = E.newBattle(1, {}, 1, { coins: 10, rng: () => 0.5 }); w.coins0 = 10; w.spent = 8; w.status = 'win';
+  assert.strictEqual(E.starsFor(w), 2); w.spent = 6; assert.strictEqual(E.starsFor(w), 3); w.spent = 9; assert.strictEqual(E.starsFor(w), 1); w.status = 'lose'; assert.strictEqual(E.starsFor(w), 0);
+  assert.strictEqual(E.WORLD_NAMES.length, 10);
+  assert([1, 10, 11, 100].map(E.worldOf).join() === '0,0,1,9');
+  ok('Cryo, Mines, EMP, Rally, Aegis, boss rules, endless waves, modifiers, stars and worlds work');
+}
+
 // --- assist after repeated losses
 {
   assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 20].map(E.assistPct), [0, 0, 0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3, 0.3]);
@@ -208,7 +265,7 @@ for (const L of [1, 5, 10, 20, 30, 50]) {
   assert.strictEqual(r.N, E.requiredCoins(L), 'table matches solver for L' + L + ' (rerun solve.js if rules changed)');
   const withBudget = r.N; // the expected player with all the coins they need
   if (L >= 20) assert(E.startingCoins(L, E.deriveStats({}, L)) < r.N, 'budget is below the requirement on L' + L);
-  assert(S.simulate(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L)), 'wins with the full requirement on L' + L);
+  assert(S.simulateBest(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L)), 'wins with the full requirement on L' + L);
 }
 ok('stored coin requirements match the solver and are winnable by the expected player, who starts short of it from the middle levels on');
 

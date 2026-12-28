@@ -31,8 +31,8 @@
   const UNITS = {
     sprinter: { name: 'Sprinter', color: '#00f0ff', hp: 36, speed: 85, power: 4, cost: 1, res: 'kinetic', weak: 'emp', r: 7, key: '1',
       desc: 'Fast and cheap.' },
-    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 150, speed: 46, power: 14, cost: 4, resF: 0.25, res: 'energy', weak: 'kinetic', r: 10, key: '3',
-      desc: 'Slow heavy hitter.' },
+    bulwark: { name: 'Bulwark', color: '#ff2bd6', hp: 185, speed: 46, power: 17, cost: 4, resF: 0.25, res: 'energy', weak: 'kinetic', r: 10, key: '3', slowImmune: true, mineMul: 0.5,
+      desc: 'Slow heavy hitter. Ignores Cryo slows and takes half damage from Mines.' },
     phantom: { name: 'Phantom', color: '#a56bff', hp: 60, speed: 60, power: 7, cost: 2, resF: 0.2, res: 'emp', weak: 'energy', r: 8, key: '2',
       desc: 'Balanced all-rounder.' },
     medic: { name: 'Medic', color: '#39ff88', hp: 50, speed: 68, power: 2, cost: 3, res: null, weak: null, r: 8, heal: 40, healRange: 80, key: '4',
@@ -45,7 +45,33 @@
     laser: { name: 'Laser', dt: 'energy', color: '#fff23d', range: 150, dmg: 7, rate: 4.0 },
     pulse: { name: 'Pulse', dt: 'emp', color: '#4d8dff', range: 95, dmg: 18, rate: 0.7, aoe: true },
     guardian: { name: 'Guardian', dt: 'omni', color: '#ff3355', range: 165, dmg: 13, rate: 1.1, big: true },
+    // Support towers. Cryo slows the leading units; a Mine sits on the road and blows up under the first units to reach it.
+    cryo: { name: 'Cryo', dt: 'energy', color: '#b5f2ff', range: 115, dmg: 2.2, rate: 1.6, slow: true },
+    mine: { name: 'Mine', dt: 'omni', color: '#ff9ad9', range: 16, dmg: 26, rate: 0, mine: true, blast: 55 },
   };
+  const SLOW_FACTOR = 0.6, SLOW_TIME = 1.6, MINE_REARM = 10, MINE_TARGETS = 8;
+  const RALLY_BOOST = 1.5;
+
+  // Ten worlds of ten levels each.
+  const WORLD_NAMES = ['Neon Docks', 'Circuit Gardens', 'Data Canyon', 'Chrome Reef', 'Pulse Foundry', 'Glass Desert', 'Static Peaks', 'Hologram Bazaar', 'Quantum Rail', 'Core Citadel'];
+  const worldOf = (L) => Math.min(WORLD_NAMES.length - 1, Math.max(0, Math.floor((L - 1) / 10)));
+
+  // Daily challenge twists. Each is a small change to the rules of one level.
+  const MODIFIERS = {
+    rush: { name: 'Rapid Fire', desc: 'Towers shoot 30% faster.' },
+    fragile: { name: 'Fragile Units', desc: 'Your units have 25% less health.' },
+    noheal: { name: 'No Healing', desc: 'Medics cannot heal or shield.' },
+    heavy: { name: 'Fortified Castle', desc: 'The castle has 25% more health.' },
+  };
+  const MODIFIER_KEYS = Object.keys(MODIFIERS);
+  // Boss rules, one per tenth level, and a light one for mini bosses.
+  const BOSS_RULES = {
+    shield: { name: 'Shield Phase', desc: 'The castle is invulnerable for 4 seconds out of every 14. Units that arrive then are wasted.' },
+    overcharge: { name: 'Overcharge', desc: 'Below half health the towers shoot 50% faster.' },
+    repair: { name: 'Self-repair', desc: 'The castle repairs itself while you fight.' },
+  };
+  const bossRuleFor = (L, kind) => (kind === 'boss' ? ['shield', 'overcharge', 'repair'][(L / 10 - 1) % 3] : kind === 'mini' ? 'repair' : null);
+  const ENDLESS_STEP = 1.08; // each endless wave is 8% tougher than the last
   const COUNTER = { kinetic: 'sprinter', energy: 'bulwark', emp: 'phantom' };
 
   // ---------- Skill tree ----------
@@ -91,6 +117,9 @@
     // Tactics
     SK('drive', 'Tactics', 'Overdrive', '+4% speed for every unit', 6, 3, { req: ['chest', 2] }),
     SK('phase', 'Tactics', 'Phase Shift', 'Active (Space): all units invulnerable. +0.5s per level', 5, 6, { req: ['chest', 2] }),
+    SK('emp', 'Tactics', 'EMP Burst', 'Active (E): every tower goes offline for 3s, +1s per level. Cooldown 30s', 5, 2, { req: ['phase', 1] }),
+    SK('rally', 'Tactics', 'Rally', 'Active (R): units run 50% faster and shake off slows for 3s, +1s per level. Cooldown 25s', 5, 1.5, { req: ['drive', 1] }),
+    SK('aegis', 'Tactics', 'Aegis', 'Active (T): every unit gets a shield worth 15% of its health per level. Cooldown 30s', 5, 2.5, { req: ['phase', 2] }),
     SK('phase_cd', 'Tactics', 'Quick Cycle', 'Phase Shift cooldown -4s', 4, 3, { req: ['phase', 1] }),
   ];
   const SKILL_BY_ID = {};
@@ -127,8 +156,8 @@
       const speedSkill = { sprinter: 's_speed', phantom: 'p_swift', bulwark: 'b_charge' }[k];
       unit[k] = {
         unlocked: unitAvailable(k, reached),
-        hp: u.hp * Math.pow(STAT_STEP, L(p + '_hull')),
-        power: u.power * (k === 'medic' ? 1 : Math.pow(STAT_STEP, L(p + '_pow'))),
+        hp: u.hp * Math.pow(STAT_STEP, L(p + '_hull')) * (1 + 0.06 * L('oc')),
+        power: u.power * (k === 'medic' ? 1 : Math.pow(STAT_STEP, L(p + '_pow')) * (1 + 0.06 * L('oc'))),
         speed: u.speed * (1 + 0.04 * L('drive') + 0.05 * L(speedSkill)),
         resF: (u.resF || BASE_RESIST) * (1 - 0.1 * L(p + '_plate')),
         heal: k === 'medic' ? u.heal * Math.pow(STAT_STEP, L('m_pow')) : 0,
@@ -149,6 +178,9 @@
       unit,
       phaseDur: L('phase') > 0 ? 1.5 + 0.5 * L('phase') : 0,
       phaseCd: 32 - 4 * L('phase_cd'),
+      empDur: L('emp') > 0 ? 2 + L('emp') : 0, empCd: 30,
+      rallyDur: L('rally') > 0 ? 2 + L('rally') : 0, rallyCd: 25,
+      aegisPct: 0.15 * L('aegis'), aegisCd: 30,
     };
   }
 
@@ -280,13 +312,23 @@
       place('guardian', 150 + ((k + 1) / (guardians + 1)) * span);
     }
 
+    // support towers: Cryo from level 8, Mines on the road from level 15
+    const cryoN = L >= 8 ? 1 + Math.floor((L - 8) / 25) : 0;
+    for (let k = 0; k < cryoN; k++) place('cryo', 220 + ((k + 0.5) / cryoN) * (span - 120));
+    const mineN = L >= 15 ? 1 + Math.floor((L - 15) / 30) : 0;
+    for (let k = 0; k < mineN; k++) {
+      const ms = path.len * (0.3 + 0.5 * ((k + 0.5) / mineN));
+      const mp = posAt(path, ms);
+      towers.push({ type: 'mine', x: mp.x, y: mp.y, s: ms });
+    }
+
     const kindMul = kind === 'boss' ? 1.6 : kind === 'mini' ? 1.2 : 1;
     castle.max = Math.round((20 + 6 * L) * growth(CASTLE_GROWTH, L) * kindMul);
     castle.pulse = kind === 'boss' ? { every: 3.5, radius: 115, dmg: 14 }
       : kind === 'mini' ? { every: 5, radius: 95, dmg: 8 } : null;
 
     const lvl = {
-      L, kind, limit: TIME_LIMITS[kind], path, towers, castle,
+      L, kind, limit: TIME_LIMITS[kind], path, towers, castle, bossRule: bossRuleFor(L, kind), world: worldOf(L),
       towerMult: growth(TOWER_GROWTH, L) / TOWER_GROWTH,
     };
     levelCache[L] = lvl;
@@ -305,6 +347,13 @@
     const out = [1];
     Object.keys(SPEED_UNLOCK).forEach((k) => { if (cleared && cleared[SPEED_UNLOCK[k]]) out.push(Number(k)); });
     return out;
+  }
+
+  /** 1 star for a win, 2 if it cost 85% of the starting coins or less, 3 if it cost 65% or less. */
+  function starsFor(s) {
+    if (s.status !== 'win') return 0;
+    const f = s.coins0 > 0 ? s.spent / s.coins0 : 1;
+    return f <= 0.65 ? 3 : f <= 0.85 ? 2 : 1;
   }
 
   function shardReward(L, firstClear) {
@@ -414,17 +463,29 @@
     const lv = makeLevel(L);
     const stats = deriveStats(skills, reached);
     const trng = mulberry32(L * 131 + 5);
+    const mod = o.modifier || null;
+    const mult = o.endless ? Math.pow(ENDLESS_STEP, o.endless) : 1; // endless waves get tougher every time
+    if (mod === 'fragile') UNIT_ORDER.forEach((k) => { stats.unit[k].hp *= 0.75; });
+    if (mod === 'noheal') { const m = stats.unit.medic; m.heal = 0; m.shieldPct = 0; m.focus = 0; }
+    const rateMul = mod === 'rush' ? 1.3 : 1;
+    const castleMax = Math.round(lv.castle.max * mult * (mod === 'heavy' ? 1.25 : 1));
+    const coins = o.coins !== undefined ? o.coins : startingCoins(L, stats) + Math.round(requiredCoins(L) * (o.assist || 0));
     return {
-      L, lv, stats, status: 'run', t: 0, limit: lv.limit, loseReason: null,
+      L, lv, stats, status: 'run', t: 0, limit: lv.limit, loseReason: null, mult, modifier: mod,
       rng: o.rng || Math.random,
-      coins: o.coins !== undefined ? o.coins : startingCoins(L, stats) + Math.round(requiredCoins(L) * (o.assist || 0)), startCoins: 0,
-      units: [], towers: lv.towers.map((t) => ({
-        type: t.type, x: t.x, y: t.y, cd: 0.6 + trng() * 0.6, angle: 0, flash: 0,
-        range: TOWERS[t.type].range, dmg: TOWERS[t.type].dmg * lv.towerMult,
-        rate: TOWERS[t.type].rate, dt: TOWERS[t.type].dt, aoe: !!TOWERS[t.type].aoe,
-      })),
-      castle: { x: lv.castle.x, y: lv.castle.y, r: lv.castle.r, hp: lv.castle.max, max: lv.castle.max, pulseCd: lv.castle.pulse ? lv.castle.pulse.every : 0, flash: 0 },
-      phaseT: 0, phaseCdT: 0,
+      coins, coins0: coins, spent: 0,
+      units: [], towers: lv.towers.map((t) => {
+        const def = TOWERS[t.type];
+        return {
+          type: t.type, x: t.x, y: t.y, cd: 0.6 + trng() * 0.6, angle: 0, flash: 0,
+          range: def.range, dmg: def.dmg * lv.towerMult * mult,
+          rate: def.rate * rateMul, dt: def.dt, aoe: !!def.aoe, slow: !!def.slow,
+          mine: !!def.mine, blast: def.blast || 0, armed: true, rearm: 0,
+        };
+      }),
+      castle: { x: lv.castle.x, y: lv.castle.y, r: lv.castle.r, hp: castleMax, max: castleMax, pulseCd: lv.castle.pulse ? lv.castle.pulse.every : 0, flash: 0, rule: lv.bossRule, shielded: false },
+      phaseT: 0, phaseCdT: 0, empT: 0, empCdT: 0, rallyT: 0, rallyCdT: 0, aegisCdT: 0,
+      report: { sent: {}, killedBy: {}, arrived: 0, wasted: 0 },
       fx: [], events: [], nextId: 1,
     };
   }
@@ -447,16 +508,17 @@
     const def = UNITS[key];
     if (!us || !us.unlocked || s.coins < def.cost) return false;
     const free = s.stats.free > 0 && s.rng() < s.stats.free;
-    if (!free) s.coins -= def.cost;
+    if (!free) { s.coins -= def.cost; s.spent += def.cost; }
     const p = s.lv.path.pts[0];
     const make = () => ({
       id: s.nextId++, key, s: 0, x: p.x, y: p.y, hp: us.hp, max: us.hp,
       speed: us.speed, power: us.power, res: def.res, weak: def.weak, resF: us.resF,
       heal: us.heal, healRange: us.healRange, focus: us.focus, shieldPct: us.shieldPct, shield: 0, shielded: false, dmgMul: us.dmgMul, armor: us.armor,
-      cost: def.cost, r: def.r, color: def.color, hitT: 0,
+      cost: def.cost, r: def.r, color: def.color, hitT: 0, slowImmune: !!def.slowImmune, mineMul: def.mineMul || 1,
     });
     s.units.push(make());
-    if (us.twin > 0 && s.rng() < us.twin) s.units.push(make()); // Twin Spawn: a free extra unit
+    s.report.sent[key] = (s.report.sent[key] || 0) + 1;
+    if (us.twin > 0 && s.rng() < us.twin) { s.units.push(make()); s.report.sent[key] += 1; } // Twin Spawn: a free extra unit
     s.events.push({ type: 'spawn', key });
     return true;
   }
@@ -469,14 +531,47 @@
     return true;
   }
 
-  function damageUnit(s, u, amount, dt) {
+  const ABILITIES = ['phase', 'emp', 'rally', 'aegis'];
+  /** Uses an active ability if it is unlocked and ready. Returns true when it fired. */
+  function useAbility(s, name) {
+    if (s.status !== 'run') return false;
+    const st = s.stats;
+    if (name === 'phase') return usePhase(s);
+    if (name === 'emp') {
+      if (st.empDur <= 0 || s.empCdT > 0) return false;
+      s.empT = st.empDur; s.empCdT = st.empCd;
+    } else if (name === 'rally') {
+      if (st.rallyDur <= 0 || s.rallyCdT > 0) return false;
+      s.rallyT = st.rallyDur; s.rallyCdT = st.rallyCd;
+    } else if (name === 'aegis') {
+      if (st.aegisPct <= 0 || s.aegisCdT > 0) return false;
+      s.aegisCdT = st.aegisCd;
+      s.units.forEach((u) => { u.shield += st.aegisPct * u.max; u.shielded = true; });
+    } else return false;
+    s.events.push({ type: name });
+    return true;
+  }
+  /** { name: { ready, left, cd, active } } for the ability buttons. */
+  function abilityState(s) {
+    const st = s.stats;
+    return {
+      phase: { unlocked: st.phaseDur > 0, cd: s.phaseCdT, max: st.phaseCd, active: s.phaseT > 0 },
+      emp: { unlocked: st.empDur > 0, cd: s.empCdT, max: st.empCd, active: s.empT > 0 },
+      rally: { unlocked: st.rallyDur > 0, cd: s.rallyCdT, max: st.rallyCd, active: s.rallyT > 0 },
+      aegis: { unlocked: st.aegisPct > 0, cd: s.aegisCdT, max: st.aegisCd, active: false },
+    };
+  }
+
+  function damageUnit(s, u, amount, dt, src) {
     if (s.phaseT > 0) return;
     let d = amount * dmgFactor(u, dt);
     if (u.armor) d = Math.max(d * 0.35, d - u.armor);
     d *= u.dmgMul;
+    if (src === 'mine') d *= u.mineMul;
     if (u.shield > 0) { const a = Math.min(u.shield, d); u.shield -= a; d -= a; } // Barrier absorbs first
     u.hp -= d;
     u.hitT = 0.12;
+    if (src) u.lastHit = src;
   }
 
   function step(s, dt) {
@@ -484,11 +579,25 @@
     s.t += dt;
     if (s.phaseT > 0) s.phaseT = Math.max(0, s.phaseT - dt);
     if (s.phaseCdT > 0) s.phaseCdT = Math.max(0, s.phaseCdT - dt);
+    ['empT', 'empCdT', 'rallyT', 'rallyCdT', 'aegisCdT'].forEach((k) => { if (s[k] > 0) s[k] = Math.max(0, s[k] - dt); });
+    const castle = s.castle;
+    // boss rules
+    castle.shielded = castle.rule === 'shield' && (s.t % 14) >= 10;
+    if (castle.rule === 'repair' && castle.hp > 0) {
+      const rate = s.lv.kind === 'boss' ? 0.005 : 0.003;
+      castle.hp = Math.min(castle.max, castle.hp + castle.max * rate * dt);
+    }
+    const overcharge = castle.rule === 'overcharge' && castle.hp < castle.max * 0.5 ? 1.5 : 1;
+    const emp = s.empT > 0;
 
     const path = s.lv.path;
     // units
     for (const u of s.units) {
-      u.s += u.speed * dt;
+      let sp = u.speed;
+      if (s.rallyT > 0) sp *= RALLY_BOOST;
+      else if (u.slowT > 0) sp *= SLOW_FACTOR;
+      if (u.slowT > 0) u.slowT -= dt;
+      u.s += sp * dt;
       if (u.hitT > 0) u.hitT -= dt;
       const p = posAt(path, u.s);
       u.x = p.x; u.y = p.y;
@@ -514,10 +623,18 @@
     // arrivals
     for (const u of s.units) {
       if (u.s >= path.len && u.hp > 0) {
+        u.hp = 0; u.arrived = true;
+        if (s.castle.shielded) {
+          // Shield Phase: the castle takes nothing and the unit is wasted
+          s.report.wasted += 1;
+          s.events.push({ type: 'blocked' });
+          s.fx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, r0: 30, r1: 52, life: 0.3, t: 0, color: '#ffffff' });
+          continue;
+        }
         s.castle.hp -= u.power;
         s.castle.flash = 0.2;
-        u.hp = 0; u.arrived = true;
-        s.events.push({ type: 'castle' });
+        s.report.arrived += 1;
+        s.events.push({ type: 'castle', dmg: u.power });
         s.fx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, r0: 10, r1: 60, life: 0.4, t: 0, color: u.color });
       }
     }
@@ -527,6 +644,20 @@
     for (const t of s.towers) {
       t.cd -= dt;
       if (t.flash > 0) t.flash -= dt;
+      if (t.mine) {
+        // a Mine sits on the road and goes off under the first units that reach it, then re-arms
+        if (!t.armed) { t.rearm -= dt; if (t.rearm <= 0) t.armed = true; continue; }
+        if (emp) continue;
+        if (s.units.some((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range)) {
+          t.armed = false; t.rearm = MINE_REARM; t.flash = 0.3;
+          const hit = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.blast).sort((a, b) => b.s - a.s);
+          for (let i = 0; i < hit.length && i < MINE_TARGETS; i++) damageUnit(s, hit[i], t.dmg, t.dt, 'mine');
+          s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 6, r1: t.blast, life: 0.45, t: 0, color: TOWERS.mine.color });
+          s.events.push({ type: 'shot', tt: 'pulse' });
+        }
+        continue;
+      }
+      if (emp) { t.cd = Math.max(t.cd, 0.2); continue; } // EMP Burst: every tower is offline
       if (t.cd > 0) continue;
       let target = null;
       for (const u of s.units) {
@@ -534,18 +665,24 @@
         if (Math.hypot(u.x - t.x, u.y - t.y) <= t.range && (!target || u.s > target.s)) target = u;
       }
       if (!target) { t.cd = 0; continue; }
-      t.cd = 1 / t.rate;
+      t.cd = 1 / (t.rate * overcharge);
       t.flash = 0.12;
       t.angle = Math.atan2(target.y - t.y, target.x - t.x);
       const col = TOWERS[t.type].color;
-      if (t.aoe) {
+      if (t.slow) {
+        // Cryo: slows the leading units in range and chips them
+        const near = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range).sort((a, b) => b.s - a.s);
+        for (let i = 0; i < near.length && i < 4; i++) { if (!near[i].slowImmune) near[i].slowT = SLOW_TIME; damageUnit(s, near[i], t.dmg, t.dt, 'cryo'); }
+        s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 8, r1: t.range, life: 0.4, t: 0, color: col });
+        s.events.push({ type: 'shot', tt: 'pulse' });
+      } else if (t.aoe) {
         // a pulse hits the leading units in range, up to PULSE_TARGETS
         const inRange = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - t.x, u.y - t.y) <= t.range).sort((a, b) => b.s - a.s);
-        for (let i = 0; i < inRange.length && i < PULSE_TARGETS; i++) damageUnit(s, inRange[i], t.dmg, t.dt);
+        for (let i = 0; i < inRange.length && i < PULSE_TARGETS; i++) damageUnit(s, inRange[i], t.dmg, t.dt, t.type);
         s.fx.push({ k: 'ring', x: t.x, y: t.y, r0: 8, r1: t.range, life: 0.35, t: 0, color: col });
         s.events.push({ type: 'shot', tt: 'pulse' });
       } else {
-        damageUnit(s, target, t.dmg, t.dt);
+        damageUnit(s, target, t.dmg, t.dt, t.type);
         s.fx.push({ k: 'beam', x: t.x, y: t.y, x2: target.x, y2: target.y, life: t.type === 'laser' ? 0.08 : 0.12, t: 0, color: col, w: t.type === 'guardian' ? 3 : 2 });
         s.events.push({ type: 'shot', tt: t.type });
       }
@@ -553,14 +690,14 @@
 
     // castle pulse (mini boss / boss)
     const cp = s.lv.castle.pulse;
-    if (cp) {
+    if (cp && !emp) {
       s.castle.pulseCd -= dt;
       if (s.castle.pulseCd <= 0) {
         s.castle.pulseCd = cp.every;
-        const d = cp.dmg * s.lv.towerMult;
+        const d = cp.dmg * s.lv.towerMult * s.mult;
         let any = false;
         const near = s.units.filter((u) => u.hp > 0 && Math.hypot(u.x - s.castle.x, u.y - s.castle.y) <= cp.radius).sort((a, b) => b.s - a.s);
-        for (let i = 0; i < near.length && i < CASTLE_PULSE_TARGETS; i++) { damageUnit(s, near[i], d, 'omni'); any = true; }
+        for (let i = 0; i < near.length && i < CASTLE_PULSE_TARGETS; i++) { damageUnit(s, near[i], d, 'omni', 'castle'); any = true; }
         s.fx.push({ k: 'ring', x: s.castle.x, y: s.castle.y, r0: 20, r1: cp.radius, life: 0.5, t: 0, color: '#ff3355' });
         if (any) s.events.push({ type: 'shot', tt: 'castle' });
       }
@@ -570,7 +707,9 @@
     s.units = s.units.filter((u) => {
       if (u.hp > 0) return true;
       if (!u.arrived) {
-        if (s.stats.salvage > 0 && s.rng() < s.stats.salvage) s.coins += u.cost; // Salvage
+        if (s.stats.salvage > 0 && s.rng() < s.stats.salvage) { s.coins += u.cost; s.spent -= u.cost; } // Salvage
+        const by = u.lastHit || 'other';
+        s.report.killedBy[by] = (s.report.killedBy[by] || 0) + 1;
         s.events.push({ type: 'kill' });
         s.fx.push({ k: 'burst', x: u.x, y: u.y, life: 0.5, t: 0, color: u.color });
       }
@@ -589,7 +728,7 @@
     W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, shardReward,
-    newBattle, spawn, usePhase, step, posAt, assistPct, MAX_LEVEL, unlockGrant, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
+    newBattle, spawn, usePhase, step, posAt, assistPct, starsFor, useAbility, abilityState, ABILITIES, WORLD_NAMES, worldOf, MODIFIERS, MODIFIER_KEYS, BOSS_RULES, ENDLESS_STEP, MAX_LEVEL, unlockGrant, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

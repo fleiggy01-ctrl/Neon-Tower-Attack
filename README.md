@@ -37,6 +37,16 @@ node test/solve.js write < levels.txt
 ## Skill costs follow benefit
 Each skill has a benefit score `b` in `js/engine.js`: the percent it raises your strength per level. `node test/benefit.js` measures it with the solver for the unit skills (hull about 8.5%, power about 5%, plating, speed and the specials 2% to 3%). Medic upgrades are measured with a small share of Medics in the army, since a larger share already keeps every unit alive and hides what the upgrades do. Chance based skills are estimated. The first level of every skill costs `b x 0.5` shards. Each later level costs more than the one before: 3.4x the first level at level 10, 8x at level 20 and 15x at level 29. A fresh skill is therefore a better buy than the tenth level of one you already have, which pushes you to spread shards across the whole tree. The skill card shows the cost of the next few levels. Hull, power and healing are compounding (+12% per level), so the expected player grows at the same pace as the towers.
 
+## More to do and more to learn
+- **Active abilities** (Skills tab, Tactics): Phase Shift (Space), EMP Burst (E, every tower goes offline), Rally (R, units run 50% faster and shake off slows) and Aegis (T, a shield for every unit). Each has a cooldown button on the battlefield. They are extras on top of the coin budget, so using them well is how you get ahead of the baseline.
+- **Boss rules.** Every tenth level has one: Shield Phase (the castle is invulnerable for 4 of every 14 seconds, and a countdown shows when it drops), Overcharge (towers shoot 50% faster below half health) or Self-repair. Mini bosses repair themselves a little. The coin table assumes a player who waits for the right moment to send the wave.
+- **New towers.** Cryo (from level 8) slows your lead units, Mines (from level 15) sit on the road and go off under the first units to reach them. Bulwarks ignore Cryo slows and take half damage from Mines.
+- **Ten worlds** of ten levels, each with its own colours, name and music key.
+- **After a loss** you get a short report of what destroyed your units, with advice that matches the units you have unlocked. Wins show stars: 2 stars for winning with 85% of your coins or less, 3 for 65% or less. New stars pay bonus shards.
+- **Respec** all skills from the Skills tab for 90% of the shards you spent.
+- **Daily challenge** (from level 4): one level and one twist per day, with +15% coins and a shard bonus once a day. **Endless Siege** (after level 100): waves of ever tougher castles with a best score. **Overclock** (after level 100): restart with permanently stronger units. The **Style** tab sells unit colours, trails and road colours for shards.
+- **Feel:** vibration (setting), a castle that blows apart, damage numbers, separate music and effects volume, a different sound for each unit, and a guided first level.
+
 ## Campaign length and unit grants
 The campaign is 100 levels (`MAX_LEVEL`). Beating level 100 ends it with a "campaign complete" screen, and every level can still be replayed for shards. The coin table, the unit upgrade caps and the tower growth are all built for 100 levels, and the solver cannot beat much beyond level 130 even with unlimited coins.
 
