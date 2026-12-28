@@ -21,7 +21,7 @@ Open `index.html` in a browser (no build step, no dependencies). To test install
 - Music is generated live with Web Audio from original patterns: calm and slow in menus, fast during levels (faster still on boss levels).
 
 ## Difficulty and the hidden coin budget
-Upgrades are required to get far. Each level's starting coins are the fewest coins that beat it for a player on the expected upgrade path, plus 3%. Skill tree coins come on top. The expected path assumes every shard earned so far was spent evenly on hull and power for the units unlocked at that level. A player with no upgrades runs out of coins from the middle levels on (the tests check this). The ready screen shows the best split of coins between units for the level, but never the budget itself.
+Upgrades are required to get far. Each level's starting coins are the fewest coins that beat it for a player on the expected upgrade path, scaled by a margin that tightens as you climb: 103% on level 1, 0.5% less each level, 88% from level 31 on. Coins missing from the middle levels onward have to come from the skill tree (War Chest is the quick fix, and plating, speed and the unit specials add to it) or from better play than the baseline. Skill tree coins come on top. The expected path assumes every shard earned so far was spent evenly on hull and power for the units unlocked at that level. A player with no upgrades runs out of coins from the middle levels on (the tests check this). The ready screen shows the best split of coins between units for the level, but never the budget itself.
 
 Failed levels still pay shards: 15% to 40% of the first-clear reward, more the closer the castle was to falling. A replay win pays half the first-clear reward, a first win pays all of it.
 
