@@ -192,3 +192,7 @@ body.land .hud-l { flex: 0 1 auto; }
 .nav-btn.dot::after { content: ""; position: absolute; top: 6px; right: calc(50% - 26px); width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
 
 .pill-btn.dim { opacity: 0.5; }
+
+.hud-coins small { font-size: 10px; opacity: 0.85; color: #9fd9e8; min-width: 38px; }
+.unit-btn.rec::after { content: attr(data-tip); position: absolute; left: 50%; top: -9px; transform: translateX(-50%); background: #05010f; color: var(--gold); border: 1px solid var(--gold); border-radius: 999px; font-size: 9px; padding: 1px 7px; line-height: 1.3; letter-spacing: 1px; }
+.unit-btn.rec { box-shadow: 0 0 14px var(--c), inset 0 0 8px color-mix(in srgb, var(--c) 35%, transparent); }

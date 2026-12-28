@@ -38,6 +38,15 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
   ok('skill tree coins add to the base budget');
 }
 
+// --- assist after repeated losses
+{
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 20].map(E.assistPct), [0, 0, 0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3, 0.3]);
+  const base = E.newBattle(20, {}, 20, { rng: () => 0.5 }).coins;
+  const help = E.newBattle(20, {}, 20, { rng: () => 0.5, assist: 0.2 }).coins;
+  assert.strictEqual(help - base, Math.round(E.requiredCoins(20) * 0.2));
+  ok('assist adds 10%/20%/30% extra coins after 3/5/7 losses');
+}
+
 // --- spending and running out
 {
   const s = E.newBattle(1, {}, 1, { coins: 2, rng: () => 0.5 });
