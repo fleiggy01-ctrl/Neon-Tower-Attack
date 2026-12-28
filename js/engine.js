@@ -5,11 +5,14 @@
   const W = 960, H = 540;
   const TIME_LIMITS = { normal: 90, mini: 100, boss: 150 };
   // Difficulty growth per level. Units grow 12% per upgrade level, so towers and castles grow too.
-  const TOWER_GROWTH = 1.05, CASTLE_GROWTH = 1.035, GROWTH_CAP_LEVEL = 50;
-  // exponential up to the cap level, then slower (2.5% a level) because the upgrade costs make late levels of a skill expensive
-  const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * Math.pow(1.025, L - GROWTH_CAP_LEVEL));
+  const TOWER_GROWTH = 1.05, CASTLE_GROWTH = 1.035, GROWTH_CAP_LEVEL = 50, LATE_GROWTH = 1.037;
+  // exponential up to the cap level, then slower (3.7% a level) because the upgrade costs make late levels of a skill expensive
+  const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * Math.pow(LATE_GROWTH, L - GROWTH_CAP_LEVEL));
   // Game speed buttons: speed -> level that must be beaten to unlock it.
   const SPEED_UNLOCK = { 2: 20, 4: 40 };
+  const MAX_LEVEL = 100; // the campaign ends here (the coin table and the unit upgrade caps are built for 100 levels)
+  // When a unit unlocks, the player gets shards worth this share of the average Hull level of the other units.
+  const UNLOCK_CATCHUP = 0.75;
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
   // Hidden budget = this share of the coins that beat the level for a player on the expected upgrade path.
   // Level 1 is slightly generous (103%). Each level after that is 0.5% tighter, down to 88% from level 31 on, so the
@@ -296,16 +299,6 @@
     lv.towers.forEach((t) => { counts[t.type] = (counts[t.type] || 0) + 1; });
     return counts;
   }
-  function recommendedUnit(L, stats) {
-    const counts = levelSummary(L);
-    let best = null, n = 0;
-    ['kinetic', 'energy', 'emp'].forEach((dt) => {
-      const tk = dt === 'kinetic' ? 'cannon' : dt === 'energy' ? 'laser' : 'pulse';
-      const c = counts[tk] || 0;
-      if (c > n && stats.unit[COUNTER[dt]].unlocked) { n = c; best = COUNTER[dt]; }
-    });
-    return best || 'sprinter';
-  }
 
   /** Speeds the player can use, given the levels they have cleared. */
   function speedsAvailable(cleared) {
@@ -337,15 +330,26 @@
    * A new unit therefore starts at level 0 and catches up over the next levels.
    */
   const profileCache = [{}];
+  const profileGrants = {};
+  const UNIT_PREFIX = { sprinter: 's', phantom: 'p', bulwark: 'b', medic: 'm' };
   function profileSkills(L) {
     for (let lv = profileCache.length; lv <= L; lv++) {
       // state at the start of level lv = state at lv-1 plus the shards from clearing lv-1
       const sk = Object.assign({}, profileCache[lv - 1]);
       let left = (profileCache.leftover || 0) + PROFILE_SHARE * (lv > 1 ? shardReward(lv - 1, true) : 0);
       const open = UNIT_ORDER.filter((k) => UNLOCK_LEVEL[k] <= lv);
-      const prefix = { sprinter: 's', phantom: 'p', bulwark: 'b', medic: 'm' };
+      // a newly unlocked unit comes with a training grant so it can catch up with the others
+      open.filter((k) => k !== 'sprinter' && UNLOCK_LEVEL[k] === lv).forEach((k) => {
+        const others = open.filter((o) => o !== k);
+        const avg = others.reduce((t, o) => t + (sk[UNIT_PREFIX[o] + '_hull'] || 0), 0) / others.length;
+        const target = Math.floor(UNLOCK_CATCHUP * avg);
+        let grant = 0;
+        for (let l = 0; l < target; l++) grant += SKILL_BY_ID[UNIT_PREFIX[k] + '_hull'].cost(l) + SKILL_BY_ID[UNIT_PREFIX[k] + '_pow'].cost(l);
+        profileGrants[k] = grant;
+        left += grant;
+      });
       const ids = [];
-      open.forEach((k) => { ids.push(prefix[k] + '_hull'); ids.push(prefix[k] + '_pow'); });
+      open.forEach((k) => { ids.push(UNIT_PREFIX[k] + '_hull'); ids.push(UNIT_PREFIX[k] + '_pow'); });
       for (;;) {
         let best = null;
         ids.forEach((id) => {
@@ -360,6 +364,12 @@
       profileCache[lv] = sk;
     }
     return Object.assign({}, profileCache[L]);
+  }
+  /** Shards the player receives the first time they reach the level where a unit unlocks. */
+  function unlockGrant(unit) {
+    if (!UNLOCK_LEVEL[unit] || unit === 'sprinter') return 0;
+    profileSkills(UNLOCK_LEVEL[unit]);
+    return profileGrants[unit] || 0;
   }
 
   // ---------- Battle ----------
@@ -578,8 +588,8 @@
   const api = {
     W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
-    mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
-    newBattle, spawn, usePhase, step, posAt, assistPct, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
+    mulberry32, levelKind, makeLevel, levelSummary, shardReward,
+    newBattle, spawn, usePhase, step, posAt, assistPct, MAX_LEVEL, unlockGrant, SPEED_UNLOCK, speedsAvailable, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

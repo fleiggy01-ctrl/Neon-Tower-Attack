@@ -37,7 +37,16 @@ node test/solve.js write < levels.txt
 ## Skill costs follow benefit
 Each skill has a benefit score `b` in `js/engine.js`: the percent it raises your strength per level. `node test/benefit.js` measures it with the solver for the unit skills (hull about 8.5%, power about 5%, plating, speed and the specials 2% to 3%). Medic upgrades are measured with a small share of Medics in the army, since a larger share already keeps every unit alive and hides what the upgrades do. Chance based skills are estimated. The first level of every skill costs `b x 0.5` shards. Each later level costs more than the one before: 3.4x the first level at level 10, 8x at level 20 and 15x at level 29. A fresh skill is therefore a better buy than the tenth level of one you already have, which pushes you to spread shards across the whole tree. The skill card shows the cost of the next few levels. Hull, power and healing are compounding (+12% per level), so the expected player grows at the same pace as the towers.
 
+## Campaign length and unit grants
+The campaign is 100 levels (`MAX_LEVEL`). Beating level 100 ends it with a "campaign complete" screen, and every level can still be replayed for shards. The coin table, the unit upgrade caps and the tower growth are all built for 100 levels, and the solver cannot beat much beyond level 130 even with unlimited coins.
+
+When a unit unlocks (Phantom 6, Medic 12, Bulwark 18) you get a one-time training grant of shards worth 75% of the average Hull level of your other units, so it can catch up. The expected-player model that sets the coin budgets includes the same grant. Saves that were already past an unlock level receive the grant the next time the game loads.
+
+## Privacy, accessibility and safety
+`privacy.html` is the privacy policy (nothing is collected; progress stays on the device) and is linked from Settings. The page ships a Content Security Policy that allows only its own files. Buttons have labels, the battlefield has a text description, results and toasts are announced to screen readers, text is at least 11 px, and animations are turned off for players who ask their device for reduced motion. The `window.__game` debug hook only exists on `file:`, `localhost` or with `?debug` in the address.
+
 ## Development
 - `js/engine.js` game rules, `js/required.js` generated coin requirements (no DOM), `js/audio.js` music/sfx, `js/main.js` UI and rendering.
+- GitHub Actions (`.github/workflows/test.yml`) runs the syntax check, `node test/sim.js` and a check that every file the page and service worker use exists, on every push and pull request.
 - `node test/sim.js` checks time limits, the boss schedule, the coin budget rules, unit unlocks and that the stored requirements match the solver (about 15 seconds).
 - `node test/solve.js analyze FROM TO` shows how many coins each level needs with all units and without each one, which is how the unit unlock levels were chosen.

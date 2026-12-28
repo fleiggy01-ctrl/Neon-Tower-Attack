@@ -15,8 +15,8 @@
 
   // ---------- Save data ----------
   function sanitize(raw) {
-    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
-    out.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
+    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
+    out.unlocked = Math.min(E.MAX_LEVEL + 1, Math.max(1, Math.floor(Number(raw.unlocked)) || 1));
     out.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
     E.SKILLS.forEach((s) => {
       const v = Math.floor(Number(raw.skills && raw.skills[s.id])) || 0;
@@ -24,6 +24,9 @@
     });
     if (raw.cleared && typeof raw.cleared === 'object') {
       Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) out.cleared[k] = true; });
+    }
+    if (raw.granted && typeof raw.granted === 'object') {
+      Object.keys(raw.granted).forEach((k) => { if (raw.granted[k] && E.UNLOCK_LEVEL[k]) out.granted[k] = true; });
     }
     if (raw.fails && typeof raw.fails === 'object') {
       Object.keys(raw.fails).forEach((k) => { const n = Math.floor(Number(raw.fails[k])) || 0; if (n > 0) out.fails[k] = Math.min(n, 99); });
@@ -57,10 +60,23 @@
         return out;
       }
     } catch (e) { /* use defaults */ }
-    return { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
+    return { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
   }
   let save = loadSave();
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* storage unavailable */ } }
+
+  // A unit that unlocks comes with a one-time training grant of shards, so it can catch up with the others.
+  function claimGrants() {
+    const got = [];
+    E.UNIT_ORDER.forEach((k) => {
+      if (k === 'sprinter' || save.granted[k] || save.unlocked < E.UNLOCK_LEVEL[k]) return;
+      const g = E.unlockGrant(k);
+      save.granted[k] = true;
+      if (g > 0) { save.shards += g; got.push({ unit: k, shards: g }); }
+    });
+    if (got.length) persist();
+    return got;
+  }
 
   // ---------- Settings ----------
   function loadSettings() {
@@ -182,7 +198,7 @@
       return;
     }
     delete b.dataset.arm; b.querySelector('b').textContent = 'Reset';
-    save = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
+    save = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {}, granted: {} };
     persist(); renderMenu(true);
     $('settings').classList.add('hidden');
     if (battle) goMenu('road');
@@ -240,7 +256,7 @@
     return d + ` L${l.x},${l.y}`;
   }
   function renderRoad() {
-    const N = Math.min(300, Math.max(20, Math.ceil((save.unlocked + 6) / 10) * 10));
+    const N = Math.min(E.MAX_LEVEL, Math.max(20, Math.ceil((save.unlocked + 6) / 10) * 10));
     roadInfo = { N, step: 96, padTop: 110, padBot: 120 };
     roadInfo.H = roadInfo.padTop + roadInfo.padBot + (N - 1) * roadInfo.step;
     const pts = [{ x: 180, y: roadInfo.H - 30 }];
@@ -287,6 +303,10 @@
         ? `<circle class="pulse" r="${kind === 'boss' ? 30 : 22}"/><path class="marker" d="M-8 -${kind === 'boss' ? 56 : 42}h16l-8 12z"/>` : '';
       s += `<g class="${cls}" data-lv="${i}" transform="translate(${p.x},${p.y})"><circle r="38" fill="transparent" stroke="none"/>${extra}${shape}` +
         `<text class="num" y="${numY}">${i}</text>${label}</g>`;
+    }
+    if (N >= E.MAX_LEVEL) {
+      const top = pts[N];
+      s += `<text class="lbl" x="${top.x}" y="${top.y - 72}" style="fill:${save.cleared[N] ? '#39ff88' : '#7f8bad'};font-size:11px">${save.cleared[N] ? 'CAMPAIGN COMPLETE' : 'THE LAST CASTLE'}</text>`;
     }
     $('road').innerHTML = s + '</svg>';
   }
@@ -624,16 +644,19 @@
     } else {
       save.fails[level] = (save.fails[level] || 0) + 1;
     }
+    const grants = win ? claimGrants() : [];
     persist();
     M.sfx(win ? 'win' : 'lose');
     M.setMode('menu', 1);
-    const next = win ? `<button id="btn-next" class="btn">Next level</button>` : '';
-    const fresh = win && E.UNIT_ORDER.find((k) => E.UNLOCK_LEVEL[k] === level + 1 && k !== 'sprinter');
+    const finished = win && level >= E.MAX_LEVEL;
+    const next = win && !finished ? `<button id="btn-next" class="btn">Next level</button>` : '';
+    const fresh = null;
     const newSpeed = win && first ? Object.keys(E.SPEED_UNLOCK).find((k) => E.SPEED_UNLOCK[k] === level) : null;
     const speedNow = newSpeed ? `<p style="color:#39ff88"><b>${newSpeed}x speed unlocked!</b> Use the speed button in the corner of the battlefield.</p>` : '';
-    const unlockedNow = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit ahead: <b>${E.UNITS[fresh].name}</b> unlocks on level ${level + 1}!</p>` : '';
-    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
-      <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
+    const unlockedNow = grants.map((g) => `<p style="color:${E.UNITS[g.unit].color}">New unit: <b>${E.UNITS[g.unit].name}</b> unlocks on level ${E.UNLOCK_LEVEL[g.unit]}! Training grant: <b>+${g.shards} shards</b> to upgrade it.</p>`).join('')
+      + (finished ? '<p style="color:#39ff88"><b>CAMPAIGN COMPLETE!</b> You destroyed all 100 castles. You can replay any level for shards.</p>' : '');
+    $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (finished ? 'ALL CASTLES FALL' : 'CASTLE DESTROYED') : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
+      <p>${win ? (finished ? 'Level 100 cleared!' : 'Level ' + level + ' cleared!') : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
       ${unlockedNow}
       ${speedNow}
       ${win && level <= 2 ? '<p style="color:#ffd84d">Tip: spend your shards on <b>Hull</b> and <b>Power</b> for your units first, in the Skills tab.</p>' : ''}
@@ -642,7 +665,7 @@
       <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
       <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
     $('ov-result').classList.remove('hidden');
-    if (win) $('btn-next').onclick = () => startLevel(level + 1);
+    if (next) $('btn-next').onclick = () => startLevel(level + 1);
     $('btn-retry').onclick = () => startLevel(level);
     $('btn-skills').onclick = () => goMenu('tree');
     $('btn-levels').onclick = () => goMenu('road');
@@ -779,7 +802,7 @@
     const col = c.flash > 0 ? '#ffffff' : '#ff3355';
     ctx.save(); ctx.translate(c.x, c.y);
     if (isPortrait()) ctx.transform(0, 1, 1, 0, 0, 0); // draw the castle upright
-    if (shake > 0) ctx.translate((Math.random() - 0.5) * 6, 0);
+    if (shake > 0 && !reduceMotion) ctx.translate((Math.random() - 0.5) * 6, 0);
     const k = 1.1;
     ctx.scale(k, k);
     glow(col, 22); ctx.strokeStyle = col; ctx.fillStyle = hexA('#ff3355', 0.18); ctx.lineWidth = 3;
@@ -827,7 +850,7 @@
     ctx.setTransform(base, 0, 0, base, 0, 0);
     ctx.drawImage(bgCanvas, 0, 0);
     // scanline sweep
-    const sy = (time * 60) % (lh + 100) - 50;
+    const sy = reduceMotion ? -100 : (time * 60) % (lh + 100) - 50;
     const sg = ctx.createLinearGradient(0, sy - 30, 0, sy);
     sg.addColorStop(0, 'rgba(0,240,255,0)'); sg.addColorStop(1, 'rgba(0,240,255,0.06)');
     ctx.fillStyle = sg; ctx.fillRect(0, sy - 30, lw, 30);
@@ -848,6 +871,8 @@
       ctx.strokeStyle = 'rgba(57,255,136,0.6)'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, lw - 6, lh - 6);
     }
   }
+
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---------- Main loop ----------
   let hitSfxT = 0, killSfxT = 0, spawnSfxT = 0, clock = 0, slowFrames = 0, fastFrames = 0;
@@ -929,8 +954,10 @@
 
   // ---------- Boot ----------
   M.muted = settings.muted;
+  const lateGrants = claimGrants();
   applyOrientation();
   syncQuickButtons();
+  if (lateGrants.length) setTimeout(() => toast('Training grant: +' + lateGrants.reduce((t, g) => t + g.shards, 0) + ' shards for your new units'), 800);
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
@@ -938,5 +965,6 @@
   } catch (e) { /* offline support is optional */ }
 
   // For testing / debugging from the console.
-  window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
+  const debugOk = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]debug\b/.test(location.search);
+  if (debugOk) window.__game = { get battle() { return battle; }, get save() { return save; }, startLevel, setOrientation, get dispScale() { return dispScale; } };
 })();
