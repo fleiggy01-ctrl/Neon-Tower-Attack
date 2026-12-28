@@ -1,8 +1,8 @@
 /* Offline cache for Neon Tower Attack. Bump CACHE when assets change. */
-const CACHE = 'nta-v3';
+const CACHE = 'nta-v4';
 const ASSETS = [
-  './', './index.html', './css/style.css', './js/required.js', './js/engine.js', './js/audio.js', './js/main.js',
-  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
+  './', './index.html', './css/style.css', './js/boot.js', './js/required.js', './js/engine.js', './js/audio.js', './js/main.js',
+  './manifest.webmanifest', './privacy.html', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

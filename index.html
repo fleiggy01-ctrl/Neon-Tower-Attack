@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'none'">
 <meta name="theme-color" content="#05010f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,15 +14,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
-<script>
-/* Show script errors on screen so a broken load is visible instead of a dead button. */
-window.addEventListener('error', function (e) {
-  var d = document.getElementById('err') || document.body.appendChild(document.createElement('div'));
-  d.id = 'err';
-  d.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:999;background:#300;color:#fff;font:12px monospace;padding:8px;border:1px solid #f35;border-radius:8px;white-space:pre-wrap';
-  d.textContent += (e.message || 'Error') + ' (' + (e.filename || '').split('/').pop() + ':' + (e.lineno || '?') + ')\n';
-});
-</script>
+<script src="js/boot.js"></script>
 </head>
 <body class="portrait">
 <div id="app">
@@ -76,7 +69,7 @@ window.addEventListener('error', function (e) {
     </div>
     <div class="battle-body">
       <div id="stage">
-        <canvas id="game" width="540" height="960"></canvas>
+        <canvas id="game" width="540" height="960" role="img" aria-label="Battlefield. Your units follow the road past the towers to the castle."></canvas>
         <div class="corner-tools left"><button class="icon-btn small sound-btn" aria-label="Mute"></button><button class="icon-btn small fs-btn" aria-label="Full screen"></button></div>
         <button id="btn-speed" class="btn speed hidden" title="Game speed (F)">1x</button>
         <button id="btn-phase" class="btn phase hidden" title="Phase Shift (Space)"><span class="fill"></span><span class="lbl">PHASE</span></button>
@@ -87,7 +80,7 @@ window.addEventListener('error', function (e) {
           <button id="btn-pause-settings" class="btn ghost">Settings</button>
           <button id="btn-quit1" class="btn ghost">Quit level</button>
         </div>
-        <div id="ov-result" class="overlay hidden"></div>
+        <div id="ov-result" class="overlay hidden" role="status" aria-live="polite"></div>
       </div>
       <div class="controls"><div id="unit-bar" class="unit-bar"></div></div>
     </div>
@@ -102,10 +95,11 @@ window.addEventListener('error', function (e) {
       <button id="set-fs" class="row-btn"><span>Full screen</span><b id="set-fs-v">Off</b></button>
       <p id="fs-hint" class="small hidden">Full screen is not available in this browser. Install the game (Add to Home Screen) to play full screen.</p>
       <button id="set-reset" class="row-btn danger"><span>Erase progress</span><b>Reset</b></button>
+      <a class="link-row" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>
       <button id="set-close" class="btn">Done</button>
     </div>
   </div>
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </div>
 <noscript>This game needs JavaScript.</noscript>
 

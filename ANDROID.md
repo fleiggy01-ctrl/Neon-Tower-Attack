@@ -23,7 +23,7 @@ The game is a static web app (no build step) packaged as an installable PWA, so 
 - Target the API level Google currently requires for new apps (Bubblewrap and Capacitor templates track this; check before upload).
 - App bundle (`.aab`), not APK.
 - Store listing: 512x512 icon (`icons/icon-512.png`), feature graphic (`store/feature-graphic-1024x500.png`), at least two phone screenshots (`store/`). Add landscape or tablet shots if you want tablet listing.
-- Privacy policy URL is required even for apps that collect nothing. State that all data stays on the device.
+- Privacy policy URL is required even for apps that collect nothing. `privacy.html` is that policy: host the game and use `https://YOUR_HOST/privacy.html`.
 - Data safety form: no data collected or shared.
 - Content rating questionnaire: cartoon violence between abstract shapes, no ads, no purchases.
 - Music is generated in code from original patterns, so there are no third-party audio licences to declare.

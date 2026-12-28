@@ -38,6 +38,24 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
   ok('skill tree coins add to the base budget');
 }
 
+// --- campaign length and unit training grants
+{
+  const T = require('../js/required.js');
+  assert.strictEqual(E.MAX_LEVEL, 100);
+  assert.strictEqual(T.length, E.MAX_LEVEL + 1, 'coin table covers exactly the campaign');
+  assert(T.mix.length === T.length && T.slice(1).every((n) => n > 0 && isFinite(n)));
+  ['phantom', 'medic', 'bulwark'].forEach((k) => {
+    const g = E.unlockGrant(k);
+    assert(g > 0, k + ' comes with a training grant');
+    // the expected player puts the grant into the new unit straight away
+    const at = E.profileSkills(E.UNLOCK_LEVEL[k]);
+    const p = { phantom: 'p', medic: 'm', bulwark: 'b' }[k];
+    assert((at[p + '_hull'] || 0) >= 1, k + ' starts upgraded in the expected build');
+  });
+  assert.strictEqual(E.unlockGrant('sprinter'), 0);
+  ok('the campaign is 100 levels and every new unit comes with a training grant');
+}
+
 // --- assist after repeated losses
 {
   assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 20].map(E.assistPct), [0, 0, 0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3, 0.3]);
