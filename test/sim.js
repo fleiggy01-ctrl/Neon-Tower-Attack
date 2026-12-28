@@ -21,20 +21,20 @@ ok('time limits (90/100/150s), boss and mini boss schedule, required coins for 2
 {
   const base = E.deriveStats({}, 1);
   for (const L of [1, 10, 37, 100]) {
-    assert.strictEqual(E.startingCoins(L, base), Math.ceil(E.requiredCoins(L) * 1.03));
+    assert.strictEqual(E.startingCoins(L, base), Math.ceil(E.requiredCoins(L) * E.budgetMargin(L)));
   }
   const s = E.newBattle(10, {}, 10, { rng: () => 0.5 });
   const c0 = s.coins;
   for (let i = 0; i < 600; i++) E.step(s, 1 / 30);
   assert.strictEqual(s.coins, c0, 'coins must not generate over time');
-  ok('starting coins = required + 3%, nothing generates over time');
+  ok('starting coins follow the margin curve (103% on level 1 down to 88%), nothing generates over time');
 }
 
 // --- skill coins are added on top of the base budget
 {
   const stats = E.deriveStats({ chest: 5, seed: 3 }, 1);
   const L = 20, req = E.requiredCoins(L);
-  assert.strictEqual(E.startingCoins(L, stats), Math.ceil(req * 1.03) + Math.round(req * 0.3) + 6);
+  assert.strictEqual(E.startingCoins(L, stats), Math.ceil(req * E.budgetMargin(L)) + Math.round(req * 0.3) + 6);
   ok('skill tree coins add to the base budget');
 }
 
@@ -159,10 +159,11 @@ ok('un-upgraded units cannot win the mid and late levels with the base budget');
 for (const L of [1, 5, 10, 20, 30, 50]) {
   const r = S.solve(L, S.availFor(L));
   assert.strictEqual(r.N, E.requiredCoins(L), 'table matches solver for L' + L + ' (rerun solve.js if rules changed)');
-  const withBudget = Math.ceil(r.N * 1.03);
-  assert(S.simulate(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L)), 'wins with +3% on L' + L);
+  const withBudget = r.N; // the expected player with all the coins they need
+  if (L >= 20) assert(E.startingCoins(L, E.deriveStats({}, L)) < r.N, 'budget is below the requirement on L' + L);
+  assert(S.simulate(L, S.counts(r.comp, S.availFor(L), withBudget), S.availFor(L)), 'wins with the full requirement on L' + L);
 }
-ok('stored coin requirements match the solver and are winnable with the 3% margin');
+ok('stored coin requirements match the solver and are winnable by the expected player, who starts short of it from the middle levels on');
 
 for (const [unit, L] of [['phantom', E.UNLOCK_LEVEL.phantom], ['bulwark', E.UNLOCK_LEVEL.bulwark], ['medic', E.UNLOCK_LEVEL.medic]]) {
   const all = S.solve(L, E.UNIT_ORDER.filter((k) => E.UNLOCK_LEVEL[k] <= L));

@@ -9,8 +9,10 @@
   // exponential up to the cap level, then slower (2.5% a level) because the upgrade costs make late levels of a skill expensive
   const growth = (g, L) => (L <= GROWTH_CAP_LEVEL ? Math.pow(g, L) : Math.pow(g, GROWTH_CAP_LEVEL) * Math.pow(1.025, L - GROWTH_CAP_LEVEL));
   const PULSE_TARGETS = 6, CASTLE_PULSE_TARGETS = 8;
-  // Hidden budget: coins that beat the level for a player on the expected upgrade path, plus 3%.
-  const BUDGET_MARGIN = 1.03;
+  // Hidden budget = this share of the coins that beat the level for a player on the expected upgrade path.
+  // Level 1 is slightly generous (103%). Each level after that is 0.5% tighter, down to 88% from level 31 on, so the
+  // missing coins have to come from the skill tree (War Chest, plating, speed...) or from better play than the baseline.
+  const budgetMargin = (L) => Math.max(0.88, 1.03 - 0.005 * (L - 1));
   // Expected path: the player has spent this share of all shards earned so far on unit hull and power.
   const PROFILE_SHARE = 1.0;
   // Level at which each unit becomes available (when the player reaches it). Verified by test/solve.js.
@@ -376,10 +378,10 @@
     }
     return (str || 's100').split(',').map((p) => [names[p[0]], parseInt(p.slice(1), 10)]);
   }
-  /** Hidden budget: required coins + 3%, plus whatever the skill tree adds. */
+  /** Hidden budget: a share of the required coins (see budgetMargin), plus whatever the skill tree adds. */
   function startingCoins(L, stats) {
     const req = requiredCoins(L);
-    return Math.ceil(req * BUDGET_MARGIN) + Math.round(req * stats.coinPct) + stats.coinFlat;
+    return Math.ceil(req * budgetMargin(L)) + Math.round(req * stats.coinPct) + stats.coinFlat;
   }
 
   /** opts: { rng, coins } (rng and coins overrides are for tests and the solver). */
@@ -560,7 +562,7 @@
   }
 
   const api = {
-    W, H, TIME_LIMITS, BUDGET_MARGIN, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
+    W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
     newBattle, spawn, usePhase, step, posAt, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
