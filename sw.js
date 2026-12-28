@@ -1,5 +1,5 @@
 /* Offline cache for Neon Tower Attack. Bump CACHE when assets change. */
-const CACHE = 'nta-v9';
+const CACHE = 'nta-v10';
 const ASSETS = [
   './', './index.html', './css/style.css', './js/boot.js', './js/required.js', './js/engine.js', './js/audio.js', './js/main.js',
   './manifest.webmanifest', './privacy.html', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
