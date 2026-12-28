@@ -222,3 +222,40 @@ body.land .hud-l { flex: 0 1 auto; }
 .unit-btn .meta { letter-spacing: -0.3px; }
 .unit-bar { gap: 5px; }
 @media (max-width: 380px) { .unit-btn .meta { white-space: normal; line-height: 1.15; } }
+
+.abilities { position: absolute; right: 10px; bottom: 10px; z-index: 3; display: flex; flex-direction: column-reverse; gap: 6px; align-items: flex-end; }
+.btn.ability { position: relative; overflow: hidden; color: var(--c); border-color: var(--c); background: rgba(5, 1, 15, 0.72); font-size: 13px; padding: 10px 16px; border-radius: 999px; min-width: 96px; text-shadow: 0 0 6px var(--c); box-shadow: 0 0 10px color-mix(in srgb, var(--c) 45%, transparent); }
+.btn.ability .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--c) 30%, transparent); }
+.btn.ability .lbl { position: relative; }
+.btn.ability.ready { animation: pulse 1.2s infinite; }
+
+.btn.ability { font-size: 12px; padding: 8px 12px; min-width: 84px; }
+.cards { display: flex; gap: 8px; padding: 0 12px 8px; overflow-x: auto; flex: none; scrollbar-width: none; }
+.cards::-webkit-scrollbar { display: none; }
+.card-btn { flex: 1 0 auto; min-width: 150px; text-align: left; padding: 8px 12px; border-radius: 14px; background: var(--panel); border: 1.5px solid var(--c, var(--cyan)); color: var(--c, var(--cyan)); cursor: pointer; font-size: 11px; line-height: 1.35; min-height: 52px; box-shadow: 0 0 10px color-mix(in srgb, var(--c, #00f0ff) 35%, transparent); }
+.card-btn b { display: block; font-size: 13px; letter-spacing: 1px; }
+.card-btn span { color: #cfeeff; opacity: 0.85; }
+.card-btn.done { opacity: 0.55; box-shadow: none; }
+.tree-tools { flex: none; padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+.tool-btn { width: 100%; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1.5px solid rgba(255, 255, 255, 0.18); color: #cfeeff; font-size: 12px; cursor: pointer; text-align: left; line-height: 1.35; }
+.tool-btn b { color: var(--magenta); }
+.tool-btn.warn.arm { border-color: var(--red); color: var(--red); }
+.stylewrap { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 12px; }
+.stylewrap h4 { margin: 14px 0 8px; font-size: 12px; letter-spacing: 3px; color: var(--magenta); text-shadow: 0 0 8px var(--magenta); }
+.swatches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.swatch { text-align: left; padding: 10px; border-radius: 14px; background: var(--panel); border: 1.5px solid rgba(255, 255, 255, 0.18); color: #d8f6ff; cursor: pointer; font-size: 12px; min-height: 64px; }
+.swatch.on { border-color: var(--green); box-shadow: 0 0 12px rgba(57, 255, 136, 0.5); }
+.swatch .dots { display: flex; gap: 5px; margin: 6px 0 2px; }
+.swatch .dots i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; box-shadow: 0 0 6px currentColor; }
+.swatch .tag { font-size: 11px; opacity: 0.85; }
+.swatch .price { color: var(--gold); }
+.row-slider { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; font-size: 13px; color: #d8f6ff; }
+.row-slider input { width: 100%; accent-color: #ff2bd6; height: 28px; }
+.coach { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 4; background: rgba(5, 1, 15, 0.92); border: 2px solid var(--gold); color: #fff; border-radius: 16px; padding: 10px 14px; font-size: 13px; text-align: center; max-width: 86%; line-height: 1.4; box-shadow: 0 0 14px rgba(255, 216, 77, 0.6); animation: pulse 1.2s infinite; pointer-events: none; }
+.coach .finger { display: block; font-size: 22px; margin-top: 2px; animation: bob 0.9s ease-in-out infinite; }
+.stars-line { color: var(--gold); font-size: 26px; letter-spacing: 6px; text-shadow: 0 0 10px var(--gold); }
+.stars-line .off { color: #4a4a66; text-shadow: none; }
+.report { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 12px; padding: 8px 12px; font-size: 12px; text-align: left; max-width: 420px; line-height: 1.5; }
+.report b { color: var(--gold); }
+
+.road .wl { stroke: none; font-size: 10.5px; letter-spacing: 2px; font-family: inherit; text-anchor: start; opacity: 0.9; }

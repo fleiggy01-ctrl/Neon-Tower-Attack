@@ -28,8 +28,26 @@ function needed(L, skills, mix) {
   return hi;
 }
 
+// Active abilities are measured with a simple policy: use each one as soon as it is ready and a group of four or more units is inside a tower's range.
+function measureAbility(id) {
+  const k = E.SKILL_BY_ID[id];
+  const gains = [], costs = [];
+  for (const L of [20, 30, 45, 60]) {
+    const mix = {};
+    E.recommendedMix(L).forEach(([u, pct]) => { mix[u] = pct / 100; });
+    const base = E.profileSkills(L);
+    const up = Object.assign({}, base, { [id]: 3 });
+    const n0 = needed(L, base, mix), n1 = needed(L, up, mix);
+    gains.push(((n0 / n1) - 1) * 100 / 3);
+    costs.push((k.cost(0) + k.cost(1) + k.cost(2)) / 3);
+  }
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  return { gain: avg(gains), cost: avg(costs) };
+}
+
 function measure(id) {
   const k = E.SKILL_BY_ID[id];
+  if (['emp', 'rally', 'aegis'].includes(id)) return measureAbility(id);
   const ref = REF[k.unit];
   if (!ref) return null;
   const gains = [], costs = [];
@@ -52,6 +70,7 @@ function measure(id) {
 
 if (require.main === module) {
   const ids = process.argv.slice(2).length ? process.argv.slice(2) : E.SKILLS.filter((k) => k.unit).map((k) => k.id);
+  // note: abilities (emp, rally, aegis) need their own prerequisites granted: the measurement gives them directly
   for (const id of ids) {
     const m = measure(id);
     if (!m) continue;

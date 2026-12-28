@@ -19,15 +19,21 @@ function counts(frac, units, N) {
   return c;
 }
 
-function simulate(L, cnt, units, skills) {
+function simulate(L, cnt, units, skills, delay) {
   const spent = units.reduce((a, k) => a + cnt[k] * E.UNITS[k].cost, 0);
   const s = E.newBattle(L, skills || (process.env.BASE ? {} : E.profileSkills(L)), 999, { coins: spent, rng: () => 0.5 });
   const queue = [];
   ORDER.forEach((k) => { for (let i = 0; i < (cnt[k] || 0); i++) queue.push(k); });
-  let next = 0;
+  let next = delay || 0;
   while (s.status === 'run') {
     while (queue.length && s.t >= next) { E.spawn(s, queue.shift()); next += SEND_INTERVAL; }
     if (!queue.length && s.coins >= 0 && !s.units.length) break;
+    // active abilities (only when the skills include them): use each as soon as it is ready and a group is under fire
+    if (skills && (skills.emp || skills.rally || skills.aegis) && s.units.length >= 6) {
+      // wait until a group is actually under fire from a tower
+      const underFire = s.towers.some((t) => !t.mine && s.units.filter((u) => Math.hypot(u.x - t.x, u.y - t.y) <= t.range).length >= 4);
+      if (underFire) ['emp', 'rally', 'aegis'].forEach((a) => E.useAbility(s, a));
+    }
     E.step(s, DT);
     s.events.length = 0;
   }
@@ -47,7 +53,7 @@ function compositions(units, step) {
 function solve(L, units) {
   const comps = compositions(units, units.length > 3 ? 0.25 : 0.2);
   let best = Infinity, bestComp = null;
-  const wins = (N, f) => simulate(L, counts(f, units, N), units);
+  const wins = (N, f) => simulateBest(L, counts(f, units, N), units);
   for (const f of comps) {
     if (isFinite(best)) {
       if (!wins(best - 1, f)) continue; // cannot beat the current best
@@ -70,7 +76,13 @@ function mixString(comp) {
 function availFor(L) { return E.UNIT_ORDER.filter((k) => E.UNLOCK_LEVEL[k] <= L); }
 
 const simulateWith = (L, skills, cnt, units) => simulate(L, cnt, units, skills);
-module.exports = { solve, simulate, simulateWith, counts, availFor };
+// Shield Phase bosses punish a badly timed wave, so the solver (like a player watching the countdown) may wait before sending.
+const DELAYS = [0, 3, 6, 9, 12];
+function simulateBest(L, cnt, units, skills) {
+  const delays = E.makeLevel(L).bossRule === 'shield' ? DELAYS : [0];
+  return delays.some((d) => simulate(L, cnt, units, skills, d));
+}
+module.exports = { solve, simulate, simulateBest, simulateWith, counts, availFor };
 if (require.main !== module) return;
 
 const mode = process.argv[2] || 'analyze';

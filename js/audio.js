@@ -24,7 +24,7 @@
 
   const Music = {
     ctx: null, master: null, noiseBuf: null, timer: null,
-    muted: false, mode: null, level: 1, bus: null,
+    muted: false, mode: null, level: 1, bus: null, sfxBus: null, _dest: null, musicVol: 1, sfxVol: 1,
     step: 0, nextTime: 0, bpm: 80, melody: [], kind: 'normal', keyRoot: 57,
 
     init() {
@@ -37,12 +37,24 @@
       this.master.gain.value = this.muted ? 0 : 0.7;
       this.master.connect(comp);
       comp.connect(this.ctx.destination);
+      this.sfxBus = this.ctx.createGain();
+      this.sfxBus.gain.value = this.sfxVol;
+      this.sfxBus.connect(this.master);
       // noise buffer for drums
       const len = this.ctx.sampleRate;
       this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.timer = setInterval(() => this.schedule(), 25);
+    },
+
+    /** Separate volumes (0 to 1) for the music and for the sound effects. */
+    setVolumes(music, sfx) {
+      this.musicVol = Math.max(0, Math.min(1, music));
+      this.sfxVol = Math.max(0, Math.min(1, sfx));
+      if (!this.ctx) return;
+      if (this.bus) this.bus.gain.setTargetAtTime(this.musicVol, this.ctx.currentTime, 0.05);
+      if (this.sfxBus) this.sfxBus.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.05);
     },
 
     setMuted(m) {
@@ -63,7 +75,7 @@
       }
       this.bus = this.ctx.createGain();
       this.bus.gain.value = 0;
-      this.bus.gain.setTargetAtTime(1, now + 0.05, 0.2);
+      this.bus.gain.setTargetAtTime(this.musicVol, now + 0.05, 0.2);
       this.bus.connect(this.master);
       // short echo for the lead / arps
       this.echo = this.ctx.createDelay(1);
@@ -82,7 +94,9 @@
         this.bpm = 74;
       }
       this.echo.delayTime.value = (60 / this.bpm) * 0.75;
-      this.keyRoot = 57 + ((L * 5) % 7) - 3; // varies the key from level to level
+      // every world has its own key, so moving on to a new world is something you can hear
+      const world = Math.min(9, Math.max(0, Math.floor((L - 1) / 10)));
+      this.keyRoot = 57 + [0, 2, -2, 3, -3, 5, -4, 4, -1, 1][world];
       // deterministic melody per level (2 bars, 16th grid); original, generated
       const rng = root.Engine ? root.Engine.mulberry32(L * 31 + 7) : Math.random;
       this.melody = [];
@@ -129,7 +143,7 @@
         osc.connect(f); node = f;
       }
       node.connect(g);
-      g.connect(this.bus);
+      g.connect(this._dest || this.bus);
       if (o.echo) g.connect(this.echo);
       osc.start(t);
       osc.stop(t + dur + 0.05);
@@ -144,7 +158,7 @@
       let node = src;
       if (hp) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; node.connect(f); node = f; }
       if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
-      node.connect(g); g.connect(this.bus);
+      node.connect(g); g.connect(this._dest || this.bus);
       src.start(t); src.stop(t + dur + 0.05);
     },
     kick(t, gain) { this.tone('sine', 150, t, 0.16, gain, { slideTo: 42 }); },
@@ -210,9 +224,22 @@
     sfx(name) {
       if (!this.ctx || this.ctx.state !== 'running' || !this.bus) return;
       const t = this.ctx.currentTime;
+      this._dest = this.sfxBus || this.bus;
+      try { this.playSfx(name, t); } finally { this._dest = null; }
+    },
+
+    playSfx(name, t) {
       switch (name) {
         case 'coin': this.tone('square', 988, t, 0.06, 0.05); this.tone('square', 1319, t + 0.06, 0.12, 0.05); break;
         case 'spawn': this.tone('triangle', 330, t, 0.12, 0.12, { slideTo: 660 }); break;
+        case 'spawn_sprinter': this.tone('triangle', 660, t, 0.08, 0.1, { slideTo: 1040 }); break;
+        case 'spawn_phantom': this.tone('sine', 440, t, 0.14, 0.1, { slideTo: 880 }); this.tone('sine', 660, t + 0.04, 0.12, 0.05); break;
+        case 'spawn_bulwark': this.tone('square', 110, t, 0.16, 0.12, { slideTo: 165, lp: 600 }); break;
+        case 'spawn_medic': this.tone('sine', 523, t, 0.14, 0.08); this.tone('sine', 659, t + 0.05, 0.14, 0.08); break;
+        case 'emp': this.noise(t, 0.35, 0.18, 400, 5000); this.tone('sawtooth', 600, t, 0.4, 0.1, { slideTo: 80, lp: 1500 }); break;
+        case 'rally': this.tone('sawtooth', 300, t, 0.35, 0.1, { slideTo: 900, lp: 2500 }); break;
+        case 'aegis': this.tone('sine', 880, t, 0.3, 0.1, { echo: true }); this.tone('sine', 1320, t + 0.08, 0.3, 0.08, { echo: true }); break;
+        case 'star': this.tone('square', 1175, t, 0.12, 0.06); this.tone('square', 1568, t + 0.08, 0.2, 0.06); break;
         case 'hit': this.tone('sawtooth', 220, t, 0.05, 0.03, { lp: 1200 }); break;
         case 'kill': this.noise(t, 0.12, 0.12, 1200, 6000); break;
         case 'castle': this.tone('sawtooth', 110, t, 0.2, 0.18, { slideTo: 55, lp: 800 }); break;
@@ -226,7 +253,7 @@
   };
 
   // Audio is optional: a failure in any call must never break the game.
-  ['init', 'setMode', 'sfx', 'setMuted', 'schedule'].forEach((name) => {
+  ['init', 'setMode', 'sfx', 'setMuted', 'setVolumes', 'schedule'].forEach((name) => {
     const fn = Music[name];
     Music[name] = function () {
       try { return fn.apply(Music, arguments); } catch (e) { if (!Music.warned) { Music.warned = true; console.warn('Audio disabled:', e); } return undefined; }
