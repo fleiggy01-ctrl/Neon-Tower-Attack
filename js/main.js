@@ -15,7 +15,7 @@
 
   // ---------- Save data ----------
   function sanitize(raw) {
-    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
+    const out = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
     out.unlocked = Math.max(1, Math.floor(Number(raw.unlocked)) || 1);
     out.shards = Math.max(0, Math.floor(Number(raw.shards)) || 0);
     E.SKILLS.forEach((s) => {
@@ -24,6 +24,9 @@
     });
     if (raw.cleared && typeof raw.cleared === 'object') {
       Object.keys(raw.cleared).forEach((k) => { if (raw.cleared[k]) out.cleared[k] = true; });
+    }
+    if (raw.fails && typeof raw.fails === 'object') {
+      Object.keys(raw.fails).forEach((k) => { const n = Math.floor(Number(raw.fails[k])) || 0; if (n > 0) out.fails[k] = Math.min(n, 99); });
     }
     return out;
   }
@@ -54,7 +57,7 @@
         return out;
       }
     } catch (e) { /* use defaults */ }
-    return { unlocked: 1, shards: 0, skills: {}, cleared: {} };
+    return { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
   }
   let save = loadSave();
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* storage unavailable */ } }
@@ -157,7 +160,7 @@
       return;
     }
     delete b.dataset.arm; b.querySelector('b').textContent = 'Reset';
-    save = { unlocked: 1, shards: 0, skills: {}, cleared: {} };
+    save = { unlocked: 1, shards: 0, skills: {}, cleared: {}, fails: {} };
     persist(); renderMenu(true);
     $('settings').classList.add('hidden');
     if (battle) goMenu('road');
@@ -173,6 +176,15 @@
   // ---------- Menu ----------
   let tab = 'road';
   let treeBranch = 'Economy', treeSel = 'chest';
+  // Open the skill tree on the unit the player is most likely using, with its Hull or Power selected.
+  function pickSuggested() {
+    const mix = E.recommendedMix(save.unlocked).filter(([k]) => E.unitAvailable(k, save.unlocked)).sort((x, y) => y[1] - x[1]);
+    const unit = mix.length ? mix[0][0] : 'sprinter';
+    treeBranch = unit.charAt(0).toUpperCase() + unit.slice(1);
+    const ids = E.SKILLS.filter((k) => k.branch === treeBranch).map((k) => k.id);
+    const afford = ids.find((id) => E.canBuySkill(save.skills, save.shards, id, save.unlocked));
+    treeSel = afford || ids[0];
+  }
   function setTab(t) {
     tab = t;
     $('nav-road').classList.toggle('active', t === 'road');
@@ -189,7 +201,7 @@
     if (resetScroll) scrollRoadToCurrent();
   }
   $('nav-road').onclick = () => setTab('road');
-  $('nav-tree').onclick = () => setTab('tree');
+  $('nav-tree').onclick = () => { if (tab !== 'tree') { pickSuggested(); renderTree(); } setTab('tree'); };
 
   // --- Road map ---
   const RW = 360;
@@ -342,7 +354,8 @@
     const d = $('detail');
     d.style.setProperty('--c', c);
     const ahead = [1, 2, 3].map((i) => (lvl + i < s.max ? s.cost(lvl + i) : null)).filter((c) => c !== null);
-    const nextTxt = cost !== null && ahead.length ? ` Next levels: ${ahead.join(', ')} shards.` : '';
+    const earlyBuy = /_(hull|pow)$/.test(s.id) && s.id[0] !== 'm' && save.unlocked < 10 ? ' Recommended early buy.' : '';
+    const nextTxt = (cost !== null && ahead.length ? ` Next levels: ${ahead.join(', ')} shards.` : '') + earlyBuy;
     const reqTxt = !open ? `<p class="req">${lockWhy}</p>` : '';
     let btn;
     if (cost === null) btn = `<button class="buy" disabled><span>MAXED</span></button>`;
@@ -380,13 +393,14 @@
     battle = null; paused = false;
     ['ov-ready', 'ov-pause', 'ov-result'].forEach((i) => $(i).classList.add('hidden'));
     show('menu');
+    if (t === 'tree') pickSuggested(); // open the tree on the unit the player is using
     renderMenu();
     setTab(t || tab);
     try { M.setMode('menu', 1); } catch (e) { console.warn('Audio unavailable', e); }
   }
 
   // ---------- Battle ----------
-  let battle = null, paused = false, ready = false, level = 1;
+  let battle = null, paused = false, ready = false, level = 1, assist = 0, hintShown = false;
   let lastT = 0, bgCanvas = null, shake = 0;
   let dispScale = 1, pixelRatio = 1, quality = 1, lw = E.W, lh = E.H;
   const canvas = $('game'), ctx = canvas.getContext('2d');
@@ -417,8 +431,9 @@
   function startLevel(L) {
     level = L;
     const kind = E.levelKind(L);
-    battle = E.newBattle(L, save.skills, save.unlocked);
-    paused = false; ready = true; shake = 0;
+    assist = E.assistPct(save.fails[L] || 0);
+    battle = E.newBattle(L, save.skills, save.unlocked, { assist });
+    paused = false; ready = true; shake = 0; hintShown = false;
     show('battle');
     $('hud-level').textContent = 'LEVEL ' + L;
     const badge = $('hud-kind');
@@ -440,7 +455,15 @@
     const lv = battle.lv;
     const counts = E.levelSummary(level);
     const chips = TOWER_ORDER.filter((t) => counts[t]).map((t) => `<span class="chip" style="--c:${E.TOWERS[t].color}">${counts[t]} ${E.TOWERS[t].name}</span>`).join('');
-    const mixTxt = E.recommendedMix(level).filter(([k]) => battle.stats.unit[k].unlocked).map(([k, pct]) => `<b style="color:${E.UNITS[k].color}">${pct}% ${E.UNITS[k].name}</b>`).join(', ');
+    const mix = E.recommendedMix(level).filter(([k]) => battle.stats.unit[k].unlocked);
+    const colored = (k) => `<b style="color:${E.UNITS[k].color}">${E.UNITS[k].name}</b>`;
+    const exactTxt = mix.map(([k, pct]) => `<b style="color:${E.UNITS[k].color}">${pct}% ${E.UNITS[k].name}</b>`).join(', ');
+    const rankTxt = mix.slice().sort((x, y) => y[1] - x[1]).map(([k]) => colored(k)).join(', ');
+    // The hint gets vaguer as you climb: exact split, then a ranking, then only on request.
+    let hintBlock;
+    if (level < 10) hintBlock = `<p>Best way to spend your coins: ${exactTxt}. When the coins are gone you cannot send more.</p>`;
+    else if (level < 30) hintBlock = `<p>Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.</p>`;
+    else hintBlock = `<p id="hint-box">When the coins are gone you cannot send more. <button id="btn-hint" class="btn ghost tiny">Show hint</button></p>`;
     const fresh = E.UNIT_ORDER.find((k) => k !== 'sprinter' && E.UNLOCK_LEVEL[k] === level);
     const newUnitTxt = fresh ? `<p style="color:${E.UNITS[fresh].color}">New unit unlocked: <b>${E.UNITS[fresh].name}</b> (${E.UNITS[fresh].desc}).</p>` : '';
     const kindTxt = lv.kind === 'boss' ? 'BOSS LEVEL' : lv.kind === 'mini' ? 'MINI BOSS' : 'LEVEL';
@@ -452,12 +475,31 @@
       ${bossTxt ? `<p>${bossTxt}</p>` : ''}
       ${newUnitTxt}
       ${level === 1 ? '<p style="color:#ffd84d">How to play: you have a limited number of coins and every unit costs some. Tap a unit button, or hold it, to send units. Send them together so the towers cannot stop them all.</p>' : ''}
+      ${level === 3 ? '<p style="color:#ffd84d">From here on, sending units one at a time fails: towers shoot the lead unit and pick them off. <b>Hold</b> the unit button to send everything at once.</p>' : ''}
+      ${assist > 0 ? `<p style="color:#39ff88">Assist: after several losses you get +${Math.round(assist * 100)}% extra coins on this level.</p>` : ''}
       ${level >= 3 && save.shards >= 3 ? `<p style="color:#ffd84d">You have ${save.shards} unspent shards. Later levels cannot be won without upgrades.</p>` : ''}
-      <p>Best way to spend your coins: ${mixTxt}. When the coins are gone you cannot send more.</p>
+      ${hintBlock}
       <div class="row"><button id="btn-start" class="btn big">START</button><button id="btn-back" class="btn ghost">Back</button></div>`;
     $('ov-ready').classList.remove('hidden');
     $('btn-start').onclick = beginBattle;
     $('btn-back').onclick = () => goMenu('road');
+    if ($('btn-hint')) {
+      $('btn-hint').onclick = () => {
+        hintShown = true;
+        $('hint-box').innerHTML = `Units that work best here, strongest first: ${rankTxt}. When the coins are gone you cannot send more.`;
+        markRecommended(mix);
+      };
+    }
+    markRecommended(level < 30 ? mix : []);
+  }
+  // Mark the recommended unit buttons so the tip is easy to act on.
+  function markRecommended(mix) {
+    const top = mix.slice().sort((x, y) => y[1] - x[1]);
+    document.querySelectorAll('.unit-btn').forEach((b) => {
+      const i = top.findIndex(([k]) => k === b.dataset.unit);
+      b.classList.toggle('rec', i >= 0);
+      b.dataset.tip = i < 0 ? '' : (level < 10 ? top[i][1] + '%' : '#' + (i + 1));
+    });
   }
   function beginBattle() {
     ready = false;
@@ -551,6 +593,9 @@
     if (win) {
       save.cleared[level] = true;
       save.unlocked = Math.max(save.unlocked, level + 1);
+      delete save.fails[level];
+    } else {
+      save.fails[level] = (save.fails[level] || 0) + 1;
     }
     persist();
     M.sfx(win ? 'win' : 'lose');
@@ -561,6 +606,8 @@
     $('ov-result').innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'CASTLE DESTROYED' : (battle.loseReason === 'broke' ? 'OUT OF COINS' : 'TIME UP')}</h2>
       <p>${win ? 'Level ' + level + ' cleared!' : (battle.loseReason === 'broke' ? 'Every unit was lost and you have no coins left. Upgrade your units in Skills, pick the units that resist the towers, and send them together.' : 'The castle held out. Upgrade your units in Skills or try a different mix.')}</p>
       ${unlockedNow}
+      ${win && level <= 2 ? '<p style="color:#ffd84d">Tip: spend your shards on <b>Hull</b> and <b>Power</b> for your units first, in the Skills tab.</p>' : ''}
+      ${!win && (save.fails[level] || 0) === 2 ? '<p style="color:#39ff88">One more loss and you get extra coins on this level.</p>' : ''}
       <p style="color:#ffd84d"><i class="gem"></i> +${reward} shards${win && !first ? ' (replay)' : ''}${!win ? ' (for the damage you dealt)' : ''} &middot; total ${save.shards}</p>
       <div class="row">${next}<button id="btn-retry" class="btn ${win ? 'ghost' : ''}">Retry</button>
       <button id="btn-skills" class="btn magenta">Skills</button><button id="btn-levels" class="btn ghost">Road</button></div>`;
@@ -649,7 +696,9 @@
   function drawUnit(u, s, sc) {
     const nxt = E.posAt(s.lv.path, u.s + 3);
     const ang = Math.atan2(nxt.y - u.y, nxt.x - u.x);
-    ctx.save(); ctx.translate(u.x, u.y);
+    // Units sent together would sit on top of each other, so each one gets a small, fixed sideways offset.
+    const off = ((u.id * 37) % 17) - 8;
+    ctx.save(); ctx.translate(u.x - Math.sin(ang) * off, u.y + Math.cos(ang) * off);
     const col = u.hitT > 0 ? '#ffffff' : u.color;
     if (u.heal > 0) {
       ctx.beginPath(); ctx.arc(0, 0, u.healRange, 0, TAU); ctx.strokeStyle = hexA('#39ff88', 0.15); ctx.lineWidth = 1.5; ctx.stroke();
@@ -781,6 +830,7 @@
     $('hud-hp').style.width = (pct * 100).toFixed(1) + '%';
     $('hud-hp-text').textContent = Math.ceil(s.castle.hp) + ' / ' + s.castle.max;
     $('coins').textContent = s.coins;
+    $('units-alive').textContent = s.units.length ? s.units.length + ' out' : '';
     const key = s.coins + '|' + Object.keys(s.stats.unit).length;
     if (key !== lastHud) {
       lastHud = key;

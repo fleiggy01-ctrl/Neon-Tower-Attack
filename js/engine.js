@@ -384,7 +384,12 @@
     return Math.ceil(req * budgetMargin(L)) + Math.round(req * stats.coinPct) + stats.coinFlat;
   }
 
-  /** opts: { rng, coins } (rng and coins overrides are for tests and the solver). */
+  /** Extra starting coins after repeated losses (shown to the player): +10% at 3 losses, +20% at 5, +30% from 7. */
+  function assistPct(fails) {
+    return fails >= 3 ? Math.min(0.3, 0.1 * Math.floor((fails - 1) / 2)) : 0;
+  }
+
+  /** opts: { rng, coins, assist } (rng and coins overrides are for tests and the solver; assist is a fraction of the level's required coins). */
   function newBattle(L, skills, reached, opts) {
     const o = opts || {};
     const lv = makeLevel(L);
@@ -393,7 +398,7 @@
     return {
       L, lv, stats, status: 'run', t: 0, limit: lv.limit, loseReason: null,
       rng: o.rng || Math.random,
-      coins: o.coins !== undefined ? o.coins : startingCoins(L, stats), startCoins: 0,
+      coins: o.coins !== undefined ? o.coins : startingCoins(L, stats) + Math.round(requiredCoins(L) * (o.assist || 0)), startCoins: 0,
       units: [], towers: lv.towers.map((t) => ({
         type: t.type, x: t.x, y: t.y, cd: 0.6 + trng() * 0.6, angle: 0, flash: 0,
         range: TOWERS[t.type].range, dmg: TOWERS[t.type].dmg * lv.towerMult,
@@ -565,7 +570,7 @@
     W, H, TIME_LIMITS, budgetMargin, UNLOCK_LEVEL, unitAvailable, skillLockReason, requiredCoins, startingCoins, DMG_NAMES, WEAK_MULT, UNITS, UNIT_ORDER, TOWERS, COUNTER,
     SKILLS, SKILL_BY_ID, BRANCHES, skillLevel, skillUnlocked, skillCost, canBuySkill, deriveStats,
     mulberry32, levelKind, makeLevel, levelSummary, recommendedUnit, shardReward,
-    newBattle, spawn, usePhase, step, posAt, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
+    newBattle, spawn, usePhase, step, posAt, assistPct, recommendedMix, failReward, shardsBefore, profileSkills, PROFILE_SHARE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
