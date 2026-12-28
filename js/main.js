@@ -346,8 +346,13 @@
             : `<path d="M${x - 24} ${y}q6 -7 12 0t12 0t12 0t12 0" ${st}/>`; break;
         case 1: // gardens: circuit traces
           o += `<path d="M${x} ${y}h${side * -r}v${r * 1.4}h${side * -r * 0.8}" ${st}/><circle cx="${x + side * -r * 1.8}" cy="${y + r * 1.4}" r="3" ${st}/>`; break;
-        case 2: // canyon: jagged walls
-          o += `<path d="M${side < 0 ? -20 : RW + 20} ${y - r * 2}l${side * 28 + side * r} ${r}l${-side * 12} ${r}l${side * 10} ${r}l${-side * 14} ${r}" ${st}/>`; break;
+        case 2: { // canyon: jagged rock walls growing in from the screen edges
+          const ex = side < 0 ? 0 : RW, inw = -side, d1 = 30 + r * 1.6, d2 = 16 + r;
+          const pts = `M${ex} ${y - 30}L${ex + inw * d2} ${y - 18}L${ex + inw * d1} ${y - 6}L${ex + inw * (d2 + 6)} ${y + 6}L${ex + inw * (d1 - 8)} ${y + 18}L${ex} ${y + 30}`;
+          o += `<path d="${pts}Z" fill="rgb(${c})" fill-opacity=".08" stroke="none"/><path d="${pts}" ${st}/>` +
+            `<path d="M${ex + inw * 6} ${y - 8}h${inw * (d2 - 4)}M${ex + inw * 6} ${y + 10}h${inw * (d2 - 8)}" ${st}/>`;
+          break;
+        }
         case 3: // reef: bubbles and kelp
           o += i % 3 === 0 ? `<path d="M${x} ${y + r * 2}q${-8} ${-r} 0 ${-r * 2}t0 ${-r * 2}" ${st}/>` : `<circle cx="${x}" cy="${y}" r="${r * 0.7}" ${st}/><circle cx="${x + 3}" cy="${y - 3}" r="1.5" ${st}/>`; break;
         case 4: // foundry: gears and sparks
